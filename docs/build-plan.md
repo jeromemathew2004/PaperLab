@@ -4,8 +4,27 @@ The day-by-day schedule for the initial full-scope MVP. `implementation_plan.md`
 defines *what* each phase contains and in what dependency order; this file maps
 those phases onto calendar days and records the current position.
 
-**Branch:** all work happens on `develop`. `main`/`master` is merged into once,
-when the full feature set below is usable end to end.
+## Branches
+
+- **`develop`** — every development commit lands here, and it is pushed to GitHub
+  as the working branch (off-machine backup). This is the source of truth for the
+  build.
+- **`main`** — the repository's default branch and public landing page. It holds
+  **only `README.md` and `LICENSE`**, on an orphan commit with no shared history
+  with `develop`. It is deliberately not a snapshot of the build.
+
+**Filling in `main` at release time** is therefore not a normal merge — the two
+branches have unrelated histories. Use whichever the situation calls for:
+
+```bash
+# Option A: main becomes the release state outright (simplest)
+git push --force origin develop:main
+
+# Option B: preserve main's existing commit and merge on top
+git checkout main && git merge develop --allow-unrelated-histories
+```
+
+Do not do either until the full feature set is usable end to end.
 
 ---
 
