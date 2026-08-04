@@ -134,13 +134,15 @@ Technology
 
 MVP
 
-- BGE (tuned default)
-- Sentence Transformers (secondary, proves the interface is swappable — see `PRD.md` §5a)
+- `BAAI/bge-small-en-v1.5` (tuned default)
+- `intfloat/e5-base-v2` (comparison option, proves the interface is swappable — see `PRD.md` §5a)
+
+Both load through one shared sentence-transformers-based embedder class, parametrized by model name and query/passage instruction-prefix template (both BGE and E5 need an asymmetric prefix).
 
 Future (post-MVP, interface-compatible)
 
 - Jina
-- E5
+- Larger BGE checkpoints (base/large)
 - OpenAI
 - Granite
 - Nomic
@@ -164,16 +166,16 @@ Future (post-MVP, interface-compatible)
 
 ## LLM Providers
 
-MVP pair (see `PRD.md` §5a)
+MVP (see `PRD.md` §5a) — **Ollama only**, to guarantee zero metered inference cost in v1
 
-- Anthropic (Claude) — cloud
-- Ollama — local
+- Ollama — local, models `llama3.2:3b` (default) and `qwen3:1.7b` (comparison)
 
-Future (post-MVP, interface-compatible)
+Future (post-MVP, interface-compatible; reintroduced as opt-in in the Cloud Deployment phase — see `implementation_plan.md` Future Phases)
 
+- Anthropic (Claude)
 - OpenAI
 - Google Gemini
-- vLLM
+- vLLM / TGI (self-hosted, higher-throughput alternative to Ollama for concurrent production traffic)
 
 ---
 
@@ -291,12 +293,11 @@ Split documents.
 
 Strategies
 
-- Fixed
-- Recursive
+MVP: Recursive (sole tuned default for v1 — see `PRD.md` §5a "reduce implementation breadth" principle). Fixed remains a trivial fallback.
+
+Future (next implementation to add, ahead of Parent Child / Sliding Window)
+
 - Semantic
-
-Future
-
 - Parent Child
 - Sliding Window
 
@@ -371,11 +372,11 @@ Improve retrieved results.
 
 MVP model
 
-- Jina Reranker (matches the default config in §10) — one real reranker is in scope for v1, not a passthrough stub, since reranking directly feeds the retrieval-quality experiments this project is built around
+- `BAAI/bge-reranker-v2-m3` (Apache-2.0) via `sentence-transformers`' `CrossEncoder` — one real reranker is in scope for v1, not a passthrough stub, since reranking directly feeds the retrieval-quality experiments this project is built around. Jina's reranker was evaluated but is CC-BY-NC-4.0 (non-commercial-only); a permissively-licensed default was chosen instead so the project stays commercial-use-safe.
 
 Future models
 
-- BGE Reranker
+- Jina Reranker
 - Additional reranker models
 
 ---
@@ -692,17 +693,32 @@ IndexVersion (Collection)
 - vector_db_collection_name
 - created_at
 
-Query (Search Log)
+SearchLog (formerly "Query")
 
 - id
 - query_text
 - created_at
 - response_id
+- pipeline_configuration_id (FK -> PipelineConfiguration)
+- response_time_ms
+
+PipelineConfiguration
+
+- id
+- embedding_model
+- chunking_strategy
+- retriever
+- reranker
+- llm
+- created_at
+
+Normalizes what was previously a free-form `Experiment.configuration` blob so pipeline configs are queryable/comparable across runs (e.g. "all experiments using bge-small + hybrid retriever").
 
 Experiment
 
 - id
-- configuration
+- pipeline_configuration_id (FK -> PipelineConfiguration)
+- dataset_id (FK -> Dataset)
 - timestamp
 
 Evaluation
@@ -710,6 +726,26 @@ Evaluation
 - id
 - experiment_id
 - metrics
+
+Dataset
+
+- id
+- name
+- version
+- description
+- created_at
+
+Stores evaluation dataset versions (see `PRD.md` §8 Benchmark Dataset) — keeps evaluation results comparable across dataset changes.
+
+PromptTemplate
+
+- id
+- name
+- version
+- description
+- template
+
+Every `Experiment` records which prompt id/version was used (once this table exists in Phase 4) — required for reproducibility, since prompt changes affect generated responses and evaluation metrics just as much as pipeline config does.
 
 Job
 
@@ -785,15 +821,15 @@ The platform should support YAML-based configuration.
 Example
 
 ```yaml
-embedding_model: bge-large
+embedding_model: bge-small
 
 vector_database: chromadb
 
 retriever: hybrid
 
-reranker: jina
+reranker: bge-reranker-v2-m3
 
-llm: claude
+llm: llama3.2:3b
 
 evaluation:
   ragas: true
@@ -936,7 +972,7 @@ Potential future modules
 - Paper Recommendation Engine
 - Research Gap Detection
 - Multimodal Retrieval
-- Cloud Deployment
+- **Cloud Deployment** — frontend on Vercel, backend on a rented VPS/cloud VM, optional vLLM/TGI serving backend as a production-throughput upgrade over Ollama, optional Docker Compose → Kubernetes migration. This is also the natural point to reintroduce cloud LLM providers (Claude/OpenAI/Gemini) as opt-in `LLMProvider` implementations, since it's when the project would deliberately accept metered API cost — paired with the rate-limiting middleware already required in v1 (§13 Security).
 - Multi-user Collaboration
 
 The architecture should be flexible enough to integrate these modules without requiring major redesign.

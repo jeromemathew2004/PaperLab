@@ -94,16 +94,16 @@ These may be implemented in future versions.
 
 # 5a. MVP Scope Lock
 
-To keep the MVP achievable for a solo contributor while still demonstrating swappability, the following defaults are locked for v1. Everything else remains supported through the same interfaces but is not fully built/tuned/tested until post-MVP:
+**Governing principle: reduce implementation breadth, not product capabilities.** Every major feature in this document ships in v1. What's minimized instead is the number of interchangeable implementations behind each swappable component — one (or two, where a comparison is the point) high-quality implementation per interface, not the full eventual breadth. Future work is primarily *adding new implementations* behind existing interfaces, not architectural rework.
 
-- **Chunking:** Recursive and Semantic (the two implemented and tuned); Fixed chunking kept as a trivial fallback only.
-- **Embedding model:** BGE is the tuned default; Sentence-Transformers is implemented as a second option purely to prove the interface is swappable (not equally tuned).
+- **Chunking:** Recursive only for v1 (single tuned default). Semantic chunking is the documented next implementation to add; Fixed chunking remains a trivial fallback.
+- **Embedding model:** `BAAI/bge-small-en-v1.5` (tuned default) and `intfloat/e5-base-v2` (comparison option, proves the interface is swappable), both loaded via a shared sentence-transformers-based embedder.
 - **Vector database:** ChromaDB only. FAISS/Qdrant/Milvus/Pinecone remain interface-compatible but out of scope for v1.
-- **LLM providers:** One cloud provider (Claude) and one local provider (Ollama) as the MVP pair. Other providers remain future work.
+- **LLM providers:** Ollama only — no cloud LLM in the MVP, to guarantee zero metered inference cost. Local models: `llama3.2:3b` (default), `qwen3:1.7b` (comparison). Cloud providers (Claude, OpenAI, Gemini) remain interface-compatible via the same `LLMProvider` abstraction and are reintroduced as opt-in once a Cloud Deployment phase (see `implementation_plan.md` Future Phases) deliberately accepts metered cost.
 - **Retrieval:** Dense, BM25, and Hybrid all stay in MVP — retrieval-strategy comparison is the actual thesis of this project, unlike embedding/vector-DB breadth.
-- **Reranking:** One real reranker model (not a passthrough stub) — reranking directly affects the retrieval-quality experiments this project is built to demonstrate.
+- **Reranking:** One real reranker model (not a passthrough stub) — `BAAI/bge-reranker-v2-m3` (Apache-2.0). Jina's reranker was evaluated but is CC-BY-NC-4.0 (non-commercial-only) and was dropped in favor of a permissively-licensed default; it remains a valid future optional implementation.
 
-Full cross-product support across every embedding model / vector DB / LLM provider is explicitly a post-MVP stretch goal, not a v1 requirement.
+Full cross-product support across every embedding model / vector DB / LLM provider is explicitly a post-MVP stretch goal, not a v1 requirement. Hosting for v1 is local-only (Docker Compose on the developer's own machine) — see `implementation_plan.md` Future Phases for the deferred Cloud Deployment phase.
 
 ---
 
@@ -224,11 +224,9 @@ The system shall calculate:
 
 ### Generation
 
-- Faithfulness
-- Context Precision
-- Context Recall
-- Answer Relevance
-- Citation Faithfulness/Precision (does the cited chunk actually support the attached claim)
+**v1:** Faithfulness, Answer Relevance.
+
+**Fast-follow (post-v1, not blocking):** Context Precision, Context Recall, Citation Faithfulness/Precision (does the cited chunk actually support the attached claim). Note this is a *metrics* scope trim only — citation generation itself (the feature: every answer carries citations pointing at real chunks/pages) ships in full in v1; only the automated LLM-judge score of citation faithfulness is deferred.
 
 ### Performance
 
@@ -241,7 +239,7 @@ The system shall calculate:
 
 Retrieval metrics (Recall@K, Precision@K, MRR, nDCG) require labeled query→relevant-chunk judgments. The system shall:
 
-- Maintain a fixed, thematically-clustered benchmark corpus (~30-50 papers) so cross-paper comparison/synthesis features are also exercisable
+- Maintain a fixed, thematically-clustered benchmark corpus (~12-15 papers for v1, sized to fit the initial build timeline; expanding toward the original ~30-50 paper target is a fast-follow) so cross-paper comparison/synthesis features are also exercisable
 - Generate candidate queries and relevance labels with LLM assistance
 - Manually validate a sample (~20%) of generated labels for quality before treating the set as ground truth
 - Version the benchmark dataset so evaluation results remain comparable across changes
@@ -469,8 +467,8 @@ The project will be considered successful if it can meet the following measurabl
 
 - Retrieval: nDCG@10 ≥ 0.7 and Recall@10 ≥ 0.8
 - Generation: Faithfulness ≥ 0.85
-- Performance: p95 end-to-end query latency < 4s (cloud LLM) / < 8s (local LLM)
-- Cost: average cost ≤ $0.02/query
+- Performance: p95 end-to-end query latency < 8s (local Ollama LLM — the only provider in v1; a cloud-LLM latency target returns if/when the Future Cloud Deployment phase reintroduces one)
+- Cost: no metered inference cost in v1 (Ollama-only, self-hosted). A per-query cost target only becomes meaningful again if a paid provider is reintroduced post-MVP.
 - CI: the evaluation-regression gate (§9 Maintainability) passes on every merged PR
 - Reproducibility: repeated evaluation runs report mean ± std within an agreed tolerance (see §9 Evaluation Reproducibility)
 
@@ -548,12 +546,15 @@ The completed MVP should include:
 
 Lower priority, explicitly not blocking MVP delivery:
 
-- Cost-per-query ($) dashboard metric beyond raw token counts
-- Structured logging with correlation/request IDs across pipeline stages
-- Pre-commit hooks, dependency lockfile, CHANGELOG
-- Architecture Decision Records (ADR) folder
+- Cost-per-query ($) dashboard metric — moot while v1 is Ollama-only with no metered inference cost; becomes relevant again if a paid provider is reintroduced (see Future Phase: Cloud Deployment, `implementation_plan.md`)
+- Structured request-level logging with correlation/request IDs across API log lines (distinct from the engine returning full intermediate state — retrieved/reranked chunks, final prompt, citations — which is in scope for v1 since the evaluation harness depends on it)
+- Pre-commit hooks, dependency lockfile governance process (note: `uv.lock` is still committed from day one as a free byproduct of using `uv`, this only defers building process/enforcement around it), CHANGELOG
 - Load testing (k6/locust) to substantiate latency NFRs with real numbers
 - OCR fallback for scanned/image-only PDFs (rejected with a clear error in MVP, see §8 Paper Processing)
+- Expanding the benchmark corpus from ~12-15 papers (v1) toward the original ~30-50 paper target
+- Context Precision, Context Recall, and Citation Faithfulness/Precision *metrics* (§8 Evaluation Generation) — the citation-generation feature itself ships in v1
+
+Note: Architecture Decision Records are **not** deferred — `docs/adr/` is populated from day one (see `implementation_plan.md` Phase 1) to capture the non-obvious calls made during planning before that reasoning is lost.
 
 ---
 

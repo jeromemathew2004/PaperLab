@@ -56,6 +56,18 @@ Development follows a **core-first approach**, where the AI pipeline is built be
 - Keep modules loosely coupled.
 - Focus on extensibility rather than optimization.
 - Continuously document design decisions.
+- **Reduce implementation breadth, not product capabilities** (see `PRD.md` §5a): every feature below ships in v1; each swappable component ships with one or two concrete implementations rather than the full eventual breadth.
+
+## Timeline note (30-day compressed build)
+
+The phase descriptions below define *what* gets built and in what dependency order; they are not meant to be read as sequential multi-week phases end-to-end. For the initial build, Phases 1-4 (core engine, evaluation engine, experiment framework, backend API) and the first slice of Phase 5 (frontend) are interleaved into a single ~30-day schedule:
+
+- Week 1: Phase 1 modules — ingestion through vector storage, plus standing up Postgres early rather than waiting for Phase 4.
+- Week 2: Phase 1 modules — retrieval, reranking, QA generation, `RAGEngine` facade, plus a thin FastAPI wrapper (start of Phase 4).
+- Week 3: Literature review + paper comparison generation (Phase 1 scope), Phase 2 (evaluation harness + benchmark dataset), Phase 3 (pipeline builder + experiment tracking).
+- Week 4: Phase 5 frontend (core pages only), Phase 7 Docker Compose packaging pulled forward, Phase 6/8 items limited to what's needed for a stable, demoable release (structured request logging, README, ADRs).
+
+Phases 6 (deeper production hardening) and 8 (full documentation/portfolio polish) continue past the initial 30-day build as fast-follow work, not blocking the first usable release.
 
 ---
 
@@ -120,22 +132,20 @@ Examples:
 
 ### Chunking
 
-Implement:
+Implement Recursive Chunking as the sole v1 default (see `PRD.md` §5a). Fixed remains available as a trivial fallback. Semantic Chunking is the documented next implementation to add post-v1, behind the same `Chunker` interface.
 
-- Fixed Chunking
-- Recursive Chunking
-- Semantic Chunking
+Each concrete chunker self-registers under a string key via `core/registry.py` (`register("chunking", "recursive")(RecursiveChunker)`), so the future config-driven pipeline builder can resolve `chunker: recursive` without a central if/elif chain. The same registry pattern is used for embeddings, retrieval, reranking, and generation/llm.
 
 ---
 
 ### Embedding
 
-Support multiple embedding models.
+Support multiple embedding models via one shared sentence-transformers-based embedder class, parametrized by model name and query/passage instruction-prefix template.
 
 Initially:
 
-- BGE
-- Sentence Transformers
+- `BAAI/bge-small-en-v1.5` (default)
+- `intfloat/e5-base-v2` (comparison)
 
 ---
 
@@ -163,16 +173,20 @@ Retrieval-strategy comparison is the core thesis of this project (see `PRD.md` �
 
 ### Reranking
 
-Create the reranker interface and integrate one real reranker model (Jina Reranker — see `system_design_document.md` §5 Reranking Module) rather than a passthrough stub, since reranking directly feeds the retrieval-quality experiments this project is built around.
+Create the reranker interface and integrate one real reranker model (`BAAI/bge-reranker-v2-m3`, Apache-2.0 — see `system_design_document.md` §5 Reranking Module) rather than a passthrough stub, since reranking directly feeds the retrieval-quality experiments this project is built around. Jina's reranker (CC-BY-NC-4.0, non-commercial-only) remains a valid future optional implementation.
 
 ---
 
 ### Generation
 
-Implement:
+Implement, using Ollama only (models `llama3.2:3b` default, `qwen3:1.7b` comparison — no cloud LLM in v1, see `PRD.md` §5a):
 
-- Question answering
+- Question answering, via a LangGraph pipeline (retrieve → rerank → generate → cite)
 - Citation generation
+- Literature review generation (multi-paper synthesis: summaries, common findings, contradicting findings, methodology comparison, citations)
+- Paper comparison (similarities, differences, methodology/results comparison, strengths/limitations, citation-backed)
+- Versioned prompt templates (`prompts/*.yaml`, each with id/version/description/template) loaded by the generation module rather than hardcoded strings — required for the reproducibility guarantees in §8 Evaluation Reproducibility
+- The `Answer` object returned by the engine carries `text`, `citations`, `retrieved_chunks`, `reranked_chunks`, and the exact `final_prompt` sent to the LLM — this is what makes the Phase 2 Faithfulness/Answer-Relevance metrics computable at all, not an optional extra
 
 ---
 
@@ -230,7 +244,7 @@ The evaluation engine should operate separately from the RAG engine.
 
 A prerequisite for trustworthy metrics — Recall@K/Precision@K/MRR/nDCG require labeled ground truth, which does not exist without this step:
 
-- Curate a fixed, thematically-clustered corpus (~30-50 papers)
+- Curate a fixed, thematically-clustered corpus (~12-15 papers for v1, sized to fit the initial build timeline; expanding toward ~30-50 papers is a fast-follow)
 - Generate candidate queries and relevance labels with LLM assistance
 - Manually validate a sample (~20%) of labels before treating the set as ground truth
 - Version the dataset under `benchmarks/`
@@ -250,13 +264,9 @@ Implement
 
 ## Generation Metrics
 
-Implement
+**v1:** Faithfulness, Answer Relevance.
 
-- Faithfulness
-- Context Precision
-- Context Recall
-- Answer Relevance
-- Citation Faithfulness/Precision
+**Fast-follow:** Context Precision, Context Recall, Citation Faithfulness/Precision. The citation-generation feature ships in full in v1 (Phase 1); only the automated LLM-judge scoring of citation faithfulness is deferred.
 
 ---
 
@@ -312,7 +322,9 @@ Extend the Phase 1 CI pipeline: run a fast ~10-15 query subset of the benchmark 
 
 Create a reproducible experimentation platform.
 
-MVP configs default to the locked stack in `PRD.md` §5a (MVP Scope Lock) — e.g. BGE embeddings, ChromaDB, recursive/semantic chunking, Claude/Ollama as the LLM pair. Other providers stay swappable via the same config system but aren't the tuned default.
+MVP configs default to the locked stack in `PRD.md` §5a (MVP Scope Lock) — bge-small/e5-base embeddings, ChromaDB, recursive chunking, Ollama as the sole LLM provider. Other providers/strategies stay swappable via the same config system but aren't the tuned default.
+
+Each `Experiment` run records the `PipelineConfiguration` used (embedding model, chunking strategy, retriever, reranker, LLM) and, once Postgres exists (Phase 4), the `Dataset` version and `PromptTemplate` id/version — see `system_design_document.md` §8 for the schema. This is what makes repeated evaluation runs actually comparable.
 
 ---
 
@@ -323,15 +335,15 @@ Support YAML configuration.
 Example
 
 ```yaml
-embedding_model: bge-large
+embedding_model: bge-small
 
-chunking: semantic
+chunking: recursive
 
 retriever: dense
 
-reranker: jina
+reranker: bge-reranker-v2-m3
 
-llm: claude
+llm: llama3.2:3b
 ```
 
 ---
@@ -699,15 +711,26 @@ Support retrieval from
 
 ---
 
+## Cloud Deployment
+
+MVP hosting is local-only (Docker Compose on the developer's own machine — no metered cost, see `PRD.md` §5a). Once a hosted deployment is actually wanted:
+
+- Frontend on Vercel
+- Backend on a rented VPS or cloud VM
+- Optional vLLM/TGI serving backend as a production-throughput upgrade over Ollama for real concurrent traffic
+- Optional Docker Compose → Kubernetes migration
+- Reintroduce cloud LLM providers (Claude/OpenAI/Gemini) as *opt-in* `LLMProvider` implementations — this is the point where metered API cost is deliberately accepted, paired with the rate-limiting middleware already built in v1 (`system_design_document.md` §13)
+
+---
+
 ## Enterprise Features
 
 - Multi-user support
-- Cloud deployment
-- Kubernetes
+- Kubernetes (see Cloud Deployment above)
 - Monitoring
 - Role-based access
 
-Note: authentication, rate limiting, and CI/CD are no longer "future" — they are MVP requirements delivered in Phases 1, 2, and 4 (see `PRD.md` §9 Security/Maintainability and `system_design_document.md` §13/§15). Only multi-user RBAC and cloud/Kubernetes deployment remain genuinely deferred.
+Note: authentication, rate limiting, and CI/CD are no longer "future" — they are MVP requirements delivered in Phases 1, 2, and 4 (see `PRD.md` §9 Security/Maintainability and `system_design_document.md` §13/§15). Only multi-user RBAC and the Cloud Deployment phase above remain genuinely deferred.
 
 ---
 
@@ -715,12 +738,13 @@ Note: authentication, rate limiting, and CI/CD are no longer "future" — they a
 
 Lower priority, tracked but not blocking MVP:
 
-- Cost-per-query ($) dashboard metric
-- Structured logging with correlation/request IDs
-- Pre-commit hooks, dependency lockfile, CHANGELOG
-- Architecture Decision Records (ADR) folder
+- Cost-per-query ($) dashboard metric — moot while v1 is Ollama-only; relevant again once Cloud Deployment reintroduces a paid provider
+- Structured request-level logging with correlation/request IDs across API log lines
+- Pre-commit hooks, dependency lockfile *governance process* (the lockfile itself, `uv.lock`, is already committed from day one), CHANGELOG
 - Load testing (k6/locust)
 - OCR fallback for scanned/image-only PDFs
+
+Architecture Decision Records are **not** deferred — `docs/adr/` is populated starting Phase 1 Day 1, capturing the non-obvious calls made during planning (dependency manager, LLM provider, reranker license swap, LangChain scope, hosting model, reduced implementation breadth).
 
 ---
 
@@ -746,7 +770,7 @@ The MVP is complete when the platform can:
 
 - Upload and index research papers, rejecting corrupted or scanned/image-only PDFs with a clear error
 - Retrieve relevant context (dense, BM25, and hybrid)
-- Answer research questions with citations, including citation faithfulness scoring
+- Answer research questions with citations pointing at real chunks/pages (automated citation-faithfulness *scoring* is fast-follow, see `PRD.md` §16 — the citation feature itself is v1)
 - Generate literature reviews
 - Compare research papers
 - Evaluate retrieval and generation quality against the versioned benchmark dataset
