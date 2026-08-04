@@ -1,0 +1,10 @@
+# Default pipeline configuration — resolved by core/registry.py once the
+# PipelineBuilder exists (Week 3). Values match the MVP-locked defaults in
+# PRD.md §5a.
+
+embedding_model: bge-small
+chunking: recursive
+vector_database: chromadb
+retriever: hybrid
+reranker: bge-reranker-v2-m3
+llm: llama3.2:3b

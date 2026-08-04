@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep model downloads out of the default runner home so the cache key below
+  # is the only thing that controls them.
+  HF_HOME: ${{ github.workspace }}/.cache/huggingface
+
+jobs:
+  quality:
+    name: Lint, type-check, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy
+
+      - name: Unit tests
+        # Integration tests download real models / call Ollama; they run locally
+        # and in the nightly job, not on every PR.
+        run: uv run pytest -m "not integration"
+
+  # Placeholder for the evaluation-regression gate described in CLAUDE.md.
+  # Enabled once the Phase 2 benchmark dataset and benchmarks/baseline.json
+  # exist; until then there is no ground truth to regress against.
+  #
+  # evaluation-gate:
+  #   name: Evaluation regression gate
+  #   needs: quality
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - run: uv run python -m core.evaluation.regression_gate \
+  #         --baseline benchmarks/baseline.json \
+  #         --max-ndcg-drop 0.02 --max-faithfulness-drop 0.03
