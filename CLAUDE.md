@@ -4,7 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project State
 
-**No code exists yet.** This repository currently contains only three planning documents. There is no package manager file, no source tree, no tests, and no CI configuration on disk — all of that is specified in the plans below but not yet created. Do not assume any build/lint/test tooling exists until Phase 1 of `implementation_plan.md` has actually been executed; check the repo state before running any command.
+**Build in progress on the `develop` branch.** `docs/build-plan.md` is the authoritative record of what is built, what is next, and how to verify the checkout — **read it first**, since it is kept current as work lands and this section is not a substitute for it.
+
+As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, and the full `core/parser/` ingestion module exist and are green. Nothing downstream of parsing exists yet — chunking, embeddings, vector store, retrieval, reranking, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
+
+Environment: `uv sync --extra dev`, then `uv run pytest -m "not integration"`. Tests that download model weights or call live services are marked `integration` and excluded from the default run and from CI.
 
 ## The Three Planning Documents
 
@@ -29,11 +33,11 @@ The API endpoint contract lives in exactly one place: `system_design_document.md
 - **Security is in-scope for MVP, not deferred:** API-key auth middleware on all endpoints, upload validation (size/type/filename, checksum dedup), rate limiting on LLM-calling routes, and treating retrieved chunk content as untrusted data in prompts (never as instructions).
 - **Database:** PostgreSQL (required, not optional) for Paper/Chunk/Citation/IndexVersion/Query/Experiment/Evaluation/Job tables — see `system_design_document.md` §8 for the full schema. Redis (required) backs the job queue.
 
-## CI (once Phase 1 exists)
+## CI
 
-GitHub Actions runs on every PR: lint (`ruff`), type-check (`mypy`), unit tests, then an evaluation-regression gate once the Phase 2 benchmark dataset exists — a PR fails if retrieval (nDCG@10) or generation (Faithfulness) regresses beyond a defined threshold against `benchmarks/baseline.json`. CI is introduced in Phase 1, not deferred to the later "production hardening" phase — treat any new core-engine code as needing to pass lint/type-check/tests from the start, not as an afterthought.
+`.github/workflows/ci.yml` runs on every push and PR to `main`/`master`/`develop`: `ruff check`, `ruff format --check`, `mypy`, then `pytest -m "not integration"`. Run all four locally before committing — they are the definition of done for any module.
 
-No test runner, package manager, or lint/type-check config is committed yet — the first Phase 1 work should establish these rather than assuming a convention that isn't there.
+The evaluation-regression gate is stubbed in comments in that workflow and gets enabled once the Phase 2 benchmark dataset and `benchmarks/baseline.json` exist: a PR then fails if retrieval (nDCG@10) or generation (Faithfulness) regresses beyond a defined threshold. Treat new core-engine code as needing to pass lint/type-check/tests from the start, not as an afterthought.
 
 # Development Workflow
 
