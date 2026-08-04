@@ -112,7 +112,8 @@ Pipeline orchestration
 
 Technology
 
-- LangChain — document loaders and vector store adapters
+- LangChain — vector store adapter (`langchain-chroma`) only. PDF loading uses `pypdf` directly; `langchain-community` is sunset upstream (see `docs/adr/0003-langchain-scope.md`).
+- Pydantic — validation at process edges only: configuration/prompt YAML, LLM structured output, API request/response models, settings. Internal pipeline types (`Document`, `Chunk`, `Answer`) are frozen dataclasses (see `docs/adr/0007-pydantic-at-the-edges.md`).
 - LangGraph — orchestrates the query/generation pipeline as an explicit graph (retrieve → rerank → generate → cite), keeping pipeline steps swappable and inspectable
 
 ---

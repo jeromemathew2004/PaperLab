@@ -8,3 +8,14 @@ Running log of what's been built, kept in resume-friendly language. Updated as m
 - Authored 6 Architecture Decision Records capturing the reasoning behind key engineering trade-offs (dependency tooling, LLM provider selection under a zero-cost constraint, third-party framework scope, open-source license compliance for ML model selection, deployment model).
 - Set up Python tooling from scratch: `uv` for dependency management, `ruff` for linting, `mypy` for type checking, `pytest` for testing, all wired into a GitHub Actions CI pipeline.
 - Scaffolded a modular package structure (8 independently-swappable subsystems: document parsing, chunking, embeddings, retrieval, reranking, generation, evaluation, plus API/frontend/Docker layers) designed around clean interface boundaries so new model/provider implementations can be added without touching existing code.
+- Built a registry/plugin layer that resolves configuration strings to implementation classes, allowing the retrieval pipeline to be reconfigured from a YAML file with no code changes and no central dispatch logic to maintain.
+
+## 2026-08-05 — Day 2: PDF ingestion pipeline
+
+- Implemented the document ingestion module end to end: PDF loading, upload validation, metadata extraction, and structural parsing, behind a single `DocumentLoader` interface that isolates the rest of the system from the PDF backend.
+- Designed the parsed-document model so every text chunk retains exact provenance (source section *and* page number) even when a section spans a page break — the prerequisite for the citation feature, which must point a reader to a specific location in a specific paper rather than to the document as a whole.
+- Hardened ingestion against the failure modes real uploads exhibit: corrupted files, password-protected PDFs, scanned/image-only papers with no text layer, oversized files, and page-count abuse. Size limits are enforced before the file is read into memory, and a single malformed page degrades gracefully instead of discarding an otherwise-valid paper.
+- Added SHA-256 content checksums so re-uploading the same paper under a different filename is detected as a duplicate.
+- Wrote heuristic extraction for title, authors, abstract, keywords, publication year, and DOI, combining the PDF metadata dictionary with text-layout analysis and rejecting the tool-generated junk titles ("Microsoft Word - draft_v3.doc") that PDF metadata frequently contains.
+- Covered the module with 113 unit tests, including a synthetic-PDF fixture generator that keeps test corpora readable in source rather than committed as opaque binaries.
+- Evaluated a third-party dependency being sunset upstream and replaced it with the underlying library it wrapped, removing an unmaintained package from the ingestion path at a cost of ~15 lines — a swap made cheap by the interface boundary established in the design phase.

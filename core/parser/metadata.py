@@ -1,0 +1,245 @@
+"""Best-effort extraction of bibliographic metadata from a PDF.
+
+Two sources are combined, in this order of trust:
+
+1. The PDF information dictionary (``/Title``, ``/Author``, ...). Cheap and exact
+   when present, but frequently empty or filled in by the authoring tool with
+   junk like ``Microsoft Word - draft_v3.doc``.
+2. Text heuristics over the first pages, which is how a human reads a paper's
+   title block.
+
+Anything that cannot be established confidently is left ``None``/empty. A wrong
+title is worse than a missing one here, because it becomes the paper's display
+name and part of the citation string.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+
+from core.parser.document import Page, PaperMetadata, Section, SectionKind
+
+__all__ = ["extract_metadata"]
+
+_MAX_TITLE_CHARS = 250
+_MIN_TITLE_CHARS = 6
+_TITLE_SCAN_LINES = 4
+
+# Producer-generated titles that are filenames rather than paper titles.
+_JUNK_TITLE = re.compile(
+    r"^(microsoft word\s*-|untitled|document\d*$|paper\d*$)|\.(docx?|pdf|tex|rtf|pages)$",
+    re.IGNORECASE,
+)
+
+_DOI = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+")
+_YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+_KEYWORDS_LINE = re.compile(r"^\s*(?:key\s*words?|index terms)\s*[:\-—]\s*(?P<body>.+)$", re.I)
+# Papers print "Keywords: ..." immediately under the abstract with no heading of
+# its own, so it lands inside the parsed Abstract section and must be trimmed.
+_KEYWORDS_MARKER = re.compile(r"\b(?:key\s*words?|index terms)\b\s*[:\-—]", re.IGNORECASE)
+_ABSTRACT_BLOCK = re.compile(
+    r"\babstract\b\s*[:\-—]?\s*(?P<body>.+?)"
+    r"(?=\n\s*(?:keywords?|index terms|1[.)]?\s+introduction|introduction)\b|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# Splits "A. Vaswani, N. Shazeer and L. Jones" into names.
+_AUTHOR_SPLIT = re.compile(r"\s*(?:;|,|\band\b|&)\s*", re.IGNORECASE)
+# A line that looks like affiliations/emails rather than a title continuation.
+_NON_TITLE_LINE = re.compile(
+    r"@|\b(?:university|institute|laborator|department|inc\.|corp\.|llc|google|microsoft|arxiv|"
+    r"preprint|copyright|proceedings|conference|doi:)\b",
+    re.IGNORECASE,
+)
+_AUTHOR_TOKEN = re.compile(r"^[A-Z][A-Za-z'`\-\.]*$")
+
+
+def _clean(value: object) -> str | None:
+    """Normalize a PDF info-dictionary value to a non-empty stripped string."""
+    if value is None:
+        return None
+    text = str(value).replace("\x00", "").strip()
+    return text or None
+
+
+def _normalize_info(info: Mapping[str, object] | None) -> dict[str, str]:
+    """Lowercase info-dict keys and drop the leading ``/``.
+
+    Accepts both raw pypdf keys (``/Title``) and already-normalized ones
+    (``title``) so the caller is not coupled to one PDF backend.
+    """
+    if not info:
+        return {}
+    normalized: dict[str, str] = {}
+    for key, value in info.items():
+        cleaned = _clean(value)
+        if cleaned is not None:
+            normalized[str(key).lstrip("/").lower()] = cleaned
+    return normalized
+
+
+def _title_from_info(info: Mapping[str, str]) -> str | None:
+    title = info.get("title")
+    if not title or _JUNK_TITLE.search(title):
+        return None
+    collapsed = " ".join(title.split())
+    if len(collapsed) < _MIN_TITLE_CHARS or len(collapsed) > _MAX_TITLE_CHARS:
+        return None
+    return collapsed
+
+
+def _title_from_text(pages: Sequence[Page]) -> str | None:
+    """Read the title off the top of page one.
+
+    Takes the first substantive line and any immediate continuation lines, which
+    is how multi-line titles are laid out, stopping at anything that looks like
+    an author list, affiliation, or e-mail.
+    """
+    if not pages:
+        return None
+    lines = [line.strip() for line in pages[0].text.splitlines()]
+    parts: list[str] = []
+    for line in lines[: _TITLE_SCAN_LINES * 3]:
+        if not line:
+            if parts:
+                break
+            continue
+        if _NON_TITLE_LINE.search(line) or _looks_like_authors(line):
+            break
+        parts.append(line)
+        if len(parts) >= _TITLE_SCAN_LINES or len(" ".join(parts)) > _MAX_TITLE_CHARS:
+            break
+    if not parts:
+        return None
+    title = " ".join(" ".join(parts).split())
+    if len(title) < _MIN_TITLE_CHARS:
+        return None
+    return title[:_MAX_TITLE_CHARS]
+
+
+def _looks_like_authors(line: str) -> bool:
+    """Heuristic: a short line of capitalized name-shaped tokens."""
+    if len(line) > 200 or _NON_TITLE_LINE.search(line):
+        return False
+    candidates = [part.strip() for part in _AUTHOR_SPLIT.split(line) if part.strip()]
+    if len(candidates) < 2:
+        return False
+    named = 0
+    for candidate in candidates:
+        tokens = candidate.split()
+        if 1 < len(tokens) <= 4 and all(_AUTHOR_TOKEN.match(token) for token in tokens):
+            named += 1
+    return named >= 2
+
+
+def _authors(info: Mapping[str, str], pages: Sequence[Page], title: str | None) -> tuple[str, ...]:
+    raw = info.get("author")
+    if raw:
+        parsed = tuple(part.strip() for part in _AUTHOR_SPLIT.split(raw) if part.strip())
+        if parsed:
+            return parsed
+    if not pages:
+        return ()
+    for line in (line.strip() for line in pages[0].text.splitlines()):
+        if not line or (title and line in title):
+            continue
+        if _looks_like_authors(line):
+            return tuple(part.strip() for part in _AUTHOR_SPLIT.split(line) if part.strip())
+    return ()
+
+
+def _abstract(
+    info: Mapping[str, str], pages: Sequence[Page], sections: Sequence[Section]
+) -> str | None:
+    for section in sections:
+        if section.kind is SectionKind.ABSTRACT and section.text.strip():
+            body = _KEYWORDS_MARKER.split(section.text, maxsplit=1)[0]
+            if body.strip():
+                return " ".join(body.split())
+
+    head = "\n".join(page.text for page in pages[:2])
+    match = _ABSTRACT_BLOCK.search(head)
+    if match:
+        body = " ".join(match.group("body").split())
+        if len(body) >= 40:
+            return body
+
+    # Many publishers put the abstract in the PDF's /Subject field.
+    subject = info.get("subject")
+    if subject and len(subject) >= 40:
+        return " ".join(subject.split())
+    return None
+
+
+def _keywords(info: Mapping[str, str], pages: Sequence[Page]) -> tuple[str, ...]:
+    raw = info.get("keywords")
+    if not raw:
+        for line in "\n".join(page.text for page in pages[:2]).splitlines():
+            match = _KEYWORDS_LINE.match(line)
+            if match:
+                raw = match.group("body")
+                break
+    if not raw:
+        return ()
+    parts = [part.strip(" .;") for part in re.split(r"[;,]", raw)]
+    return tuple(part for part in parts if part)
+
+
+def _year(info: Mapping[str, str], pages: Sequence[Page]) -> int | None:
+    upper_bound = datetime.now(UTC).year + 1
+    if pages:
+        for candidate in _YEAR.findall(pages[0].text):
+            value = int(candidate)
+            if 1900 <= value <= upper_bound:
+                return value
+    # /CreationDate is the file's creation, not the paper's publication, so it is
+    # only a fallback: "D:20240115120000+05'00'".
+    created = info.get("creationdate") or info.get("moddate")
+    if created:
+        digits = re.sub(r"^D:", "", created)[:4]
+        if digits.isdigit():
+            value = int(digits)
+            if 1900 <= value <= upper_bound:
+                return value
+    return None
+
+
+def _doi(info: Mapping[str, str], pages: Sequence[Page]) -> str | None:
+    haystacks = [info.get("doi", ""), info.get("subject", "")]
+    haystacks.extend(page.text for page in pages[:3])
+    for haystack in haystacks:
+        match = _DOI.search(haystack)
+        if match:
+            return match.group(0).rstrip(".,;)")
+    return None
+
+
+def extract_metadata(
+    info: Mapping[str, object] | None,
+    pages: Sequence[Page],
+    sections: Sequence[Section] = (),
+) -> PaperMetadata:
+    """Extract bibliographic metadata from a PDF's info dict and page text.
+
+    Args:
+        info: The PDF information dictionary, or ``None`` if absent. Keys may be
+            raw (``/Title``) or normalized (``title``).
+        pages: Pages in reading order; only the first few are inspected.
+        sections: Parsed sections, if available. Supplying them yields a far more
+            reliable abstract than the text fallback.
+
+    Returns:
+        A :class:`PaperMetadata` with unresolved fields left ``None``/empty.
+    """
+    normalized = _normalize_info(info)
+    title = _title_from_info(normalized) or _title_from_text(pages)
+    return PaperMetadata(
+        title=title,
+        authors=_authors(normalized, pages, title),
+        abstract=_abstract(normalized, pages, sections),
+        keywords=_keywords(normalized, pages),
+        year=_year(normalized, pages),
+        doi=_doi(normalized, pages),
+    )
