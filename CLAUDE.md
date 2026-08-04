@@ -1,0 +1,106 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project State
+
+**No code exists yet.** This repository currently contains only three planning documents. There is no package manager file, no source tree, no tests, and no CI configuration on disk — all of that is specified in the plans below but not yet created. Do not assume any build/lint/test tooling exists until Phase 1 of `implementation_plan.md` has actually been executed; check the repo state before running any command.
+
+## The Three Planning Documents
+
+Read all three before writing code — each answers a different question, and they are kept in sync with each other (see "Single source of truth" below):
+
+- **`PRD.md`** — what the product is and why. §5a "MVP Scope Lock" is the most important section: it defines which single option per swappable component (chunker, embedding model, vector DB, LLM pair, retriever, reranker) is actually built and tuned for v1, versus what stays interface-compatible but unbuilt until post-MVP. Also defines the quantified success targets (§12) that any retrieval/generation change should be measured against.
+- **`system_design_document.md`** — the architecture: tech stack, component responsibilities, data flow, database schema, and the canonical API contract (§7). This is the technical source of truth once implementation starts.
+- **`implementation_plan.md`** — the phased build order (Phase 1–8) and the MVP completion checklist. Development is **core-first**: the RAG engine is built and tested as a standalone Python package (Phase 1–3) _before_ the REST API (Phase 4), frontend (Phase 5), production hardening (Phase 6), or Docker packaging (Phase 7) exist. Don't jump ahead to API/frontend work if the core engine phase isn't done.
+
+### Single source of truth (avoid re-introducing drift)
+
+The API endpoint contract lives in exactly one place: `system_design_document.md` §7. `implementation_plan.md` Phase 4 intentionally references that section instead of re-listing endpoints — once FastAPI exists, its auto-generated OpenAPI spec (`/docs`) becomes the real ground truth and §7 should be kept in sync with it, not duplicated a third time. Similarly, the folder structure in `system_design_document.md` §9 and the top of `implementation_plan.md` must stay identical (`core/{parser,chunking,embeddings,retrieval,reranking,generation,evaluation}` + `api/`, `frontend/`, `experiments/`, `configs/`, `datasets/`, `benchmarks/`, `docker/`, `docs/`, `tests/`, `.github/workflows/`) — if you change one, update the other.
+
+## Architecture Summary
+
+- **Stack:** Python + FastAPI backend, React/Next.js/TypeScript/Tailwind frontend, LangGraph for the query/generation pipeline graph (retrieve → rerank → generate → cite), LangChain narrowly for document loaders and vector-store adapters.
+- **MVP-locked defaults** (everything else is interface-compatible but not the tuned/tested path until post-MVP — see `PRD.md` §5a): BGE embeddings, ChromaDB only, Claude (cloud) + Ollama (local) as the LLM pair, recursive + semantic chunking, one real reranker (Jina). Dense + BM25 + Hybrid retrieval are **all** in MVP — retrieval-strategy comparison is the project's actual thesis, unlike embedding/vector-DB breadth.
+- **Async jobs:** Redis + RQ back a generic `Job` entity for anything long-running (ingestion/indexing, experiment runs, literature review generation, evaluation runs). These endpoints return a job id and are polled via `GET /v1/jobs/{id}`; `/v1/query` is the one synchronous(-ish) endpoint and supports SSE streaming.
+- **Embedding/index versioning:** vector store collections are namespaced `{embedding_model}::{version}`. Switching embedding models must go through an explicit reindex operation (`POST /v1/papers/{id}/reindex`) — never silently reuse vectors from a different model.
+- **Evaluation:** retrieval metrics (Recall@K, Precision@K, MRR, nDCG) depend on a versioned, curated benchmark dataset (`PRD.md` §8, `implementation_plan.md` Phase 2) — these metrics are meaningless without it, so don't implement scoring code that assumes ground truth exists elsewhere. LLM-judge metrics (Faithfulness, Context Precision/Recall, Answer Relevance, Citation Faithfulness) must be called at temperature 0, cached by `(prompt hash, model id, config hash)`, and reported as mean ± std over ≥3 runs — this reproducibility requirement is load-bearing for the project's stated thesis, not a nice-to-have.
+- **Experiment/Evaluation relationship:** an Experiment is a pipeline-config run; Evaluation is the metrics attached to that run (1:1). `GET /v1/experiments/{id}/evaluation` is the normal path — the standalone `POST /v1/evaluate` exists only for ad-hoc debugging of a single Q&A pair outside an experiment.
+- **Security is in-scope for MVP, not deferred:** API-key auth middleware on all endpoints, upload validation (size/type/filename, checksum dedup), rate limiting on LLM-calling routes, and treating retrieved chunk content as untrusted data in prompts (never as instructions).
+- **Database:** PostgreSQL (required, not optional) for Paper/Chunk/Citation/IndexVersion/Query/Experiment/Evaluation/Job tables — see `system_design_document.md` §8 for the full schema. Redis (required) backs the job queue.
+
+## CI (once Phase 1 exists)
+
+GitHub Actions runs on every PR: lint (`ruff`), type-check (`mypy`), unit tests, then an evaluation-regression gate once the Phase 2 benchmark dataset exists — a PR fails if retrieval (nDCG@10) or generation (Faithfulness) regresses beyond a defined threshold against `benchmarks/baseline.json`. CI is introduced in Phase 1, not deferred to the later "production hardening" phase — treat any new core-engine code as needing to pass lint/type-check/tests from the start, not as an afterthought.
+
+No test runner, package manager, or lint/type-check config is committed yet — the first Phase 1 work should establish these rather than assuming a convention that isn't there.
+
+# Development Workflow
+
+For every implementation task, follow this workflow. Apply it per module/feature (e.g. "PDF ingestion", "hybrid retriever", "literature review pipeline"), not per file or per function — and execute all five steps yourself in sequence rather than dispatching each to a separate agent. Given the project's 30-day build target, treat Steps 1 and 3 as a focused pass (a few minutes of explicit architecture/review thinking), not a full standalone deliverable in their own right.
+
+## Step 1 — Software Architect
+
+Before writing code:
+
+- Review the existing architecture.
+- Ensure the new feature fits the modular design.
+- Suggest interface changes if necessary.
+- Avoid unnecessary abstractions.
+
+Do not write implementation code.
+
+---
+
+## Step 2 — Backend / AI Engineer
+
+Implement the feature.
+
+Requirements:
+
+- Follow the architecture.
+- Keep modules loosely coupled.
+- Add type hints.
+- Add docstrings.
+- Follow SOLID principles.
+
+---
+
+## Step 3 — Code Reviewer
+
+Review the implementation.
+
+Check:
+
+- Bugs
+- Edge cases
+- Security
+- Performance
+- Code duplication
+- Maintainability
+- Simplicity
+
+Suggest improvements before continuing.
+
+---
+
+## Step 4 — Test Engineer
+
+Write:
+
+- Unit tests
+- Integration tests
+- Edge case tests
+
+---
+
+## Step 5 — Documentation Engineer
+
+Update:
+
+- README
+- ADRs
+- API docs
+- Architecture docs
+
+Every feature should leave the repository in a releasable state.
