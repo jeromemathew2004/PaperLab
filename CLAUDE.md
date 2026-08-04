@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Build in progress on the `develop` branch.** `docs/build-plan.md` is the authoritative record of what is built, what is next, and how to verify the checkout — **read it first**, since it is kept current as work lands and this section is not a substitute for it.
 
-As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, and the full `core/parser/` ingestion module exist and are green. Nothing downstream of parsing exists yet — chunking, embeddings, vector store, retrieval, reranking, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
+As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, the full `core/parser/` ingestion module, and `core/chunking/` (recursive + fixed strategies) exist and are green. Nothing downstream of chunking exists yet — embeddings, vector store, retrieval, reranking, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
 
 Environment: `uv sync --extra dev`, then `uv run pytest -m "not integration"`. Tests that download model weights or call live services are marked `integration` and excluded from the default run and from CI.
 

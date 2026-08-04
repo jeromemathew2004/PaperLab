@@ -30,9 +30,10 @@ Do not do either until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 3 — PDF ingestion (`core/parser/`), commit `880f926`.
+**Last completed:** Day 4 — chunking (`core/chunking/`).
 
-**Next up:** Days 4-5 — chunking, embeddings, and the Chroma vector store.
+**Next up:** Day 5 — embeddings (shared `SentenceTransformerEmbedder`) and the
+Chroma `VectorStore`.
 
 ### How to verify the checkout is healthy before resuming
 
@@ -44,7 +45,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is also exactly what CI runs. As of the last commit:
-125 tests, 32 files type-checked, no lint findings.
+184 tests, 39 files type-checked, no lint findings.
 
 ### Done
 
@@ -55,12 +56,16 @@ All four must pass; that is also exactly what CI runs. As of the last commit:
   `Document`/`Section`/`TextBlock` model, upload validation (size, page count,
   corrupted, encrypted, scanned/image-only), SHA-256 checksum dedup, metadata
   extraction, section parsing. 113 tests.
+- **Day 4** — `core/chunking/`: `Chunk` model with deterministic ids, `Chunker`
+  ABC, `SpanChunker` base (section isolation, overlap packing, exact page
+  attribution), `RecursiveChunker` (registered `recursive`, the v1 default) and
+  `FixedChunker` (registered `fixed`, the comparison baseline). 59 tests.
 
 ### Not yet started
 
-Everything from Day 4 onward. No chunker, embedder, vector store, retriever,
-reranker, LLM provider, API, frontend, or evaluation code exists yet — the
-directories are scaffolded with docstring-only `__init__.py` files.
+Everything from Day 5 onward. No embedder, vector store, retriever, reranker,
+LLM provider, API, frontend, or evaluation code exists yet — the directories are
+scaffolded with docstring-only `__init__.py` files.
 
 ---
 
@@ -101,9 +106,10 @@ component ships one or two implementations behind a clean interface.
 
 - **Day 1** ✅ Docs, ADRs, tooling, registry, CI.
 - **Days 2-3** ✅ `core/parser/` — loading, validation, metadata, sections.
-- **Days 4-5** Chunking (recursive) + embeddings (shared
-  `SentenceTransformerEmbedder`, registered `bge-small` / `e5-base`) + ChromaDB
-  `VectorStore`, collections namespaced `{embedding_model}::{version}`.
+- **Day 4** ✅ `core/chunking/` — recursive (default) + fixed (baseline).
+- **Day 5** Embeddings (shared `SentenceTransformerEmbedder`, registered
+  `bge-small` / `e5-base`) + ChromaDB `VectorStore`, collections namespaced
+  `{embedding_model}::{version}`.
 - **Days 6-7** Postgres + Alembic; `Paper`/`Chunk`/`IndexVersion` tables; wire
   ingestion to persist there alongside the vector store.
   **Checkpoint:** a PDF ingests end to end (validate → parse → chunk → embed →

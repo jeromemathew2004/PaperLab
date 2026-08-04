@@ -19,3 +19,13 @@ Running log of what's been built, kept in resume-friendly language. Updated as m
 - Wrote heuristic extraction for title, authors, abstract, keywords, publication year, and DOI, combining the PDF metadata dictionary with text-layout analysis and rejecting the tool-generated junk titles ("Microsoft Word - draft_v3.doc") that PDF metadata frequently contains.
 - Covered the module with 113 unit tests, including a synthetic-PDF fixture generator that keeps test corpora readable in source rather than committed as opaque binaries.
 - Evaluated a third-party dependency being sunset upstream and replaced it with the underlying library it wrapped, removing an unmaintained package from the ingestion path at a cost of ~15 lines — a swap made cheap by the interface boundary established in the design phase.
+
+## 2026-08-05 — Day 4: Chunking
+
+- Built the chunking stage that turns a parsed paper into the units the retriever actually searches over, with two interchangeable strategies (recursive, the tuned default; fixed-width, kept as the naive baseline the evaluation harness measures against) behind one interface.
+- Preserved exact provenance through the split: each chunk records the section and the page its first character was printed on, resolved from a per-section offset map rather than approximated — a section spanning a page break yields chunks correctly attributed to both pages. This is what lets a later citation say "Methodology, p. 4" instead of naming the paper alone.
+- Made chunk ids deterministic (derived from the document checksum plus position), so re-ingesting an unchanged paper upserts over its existing vectors instead of silently duplicating the corpus.
+- Handled the text-fidelity details that make downstream faithfulness scoring meaningful: chunk text is a verbatim slice of the source, separators stay attached to the sentence they end, chunk edges are trimmed of whitespace, and a runt trailing fragment is folded into its predecessor rather than indexed as its own low-value chunk.
+- Excluded bibliographies from the index by default (they match queries on surface keywords while answering none of them) and kept the exclusion configurable for the future citation-graph feature.
+- Designed the interface so a new strategy — semantic chunking is next post-v1 — implements one method: page mapping, id assignment, overlap, and section isolation are inherited, not reimplemented.
+- 59 unit tests covering sizing, overlap, separator preference, page attribution across page breaks, id stability, and constructor validation.
