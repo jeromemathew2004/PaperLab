@@ -83,7 +83,10 @@ def _schema_type_check_constraints() -> frozenset[str]:
         constraint.name
         for table in models.Base.metadata.tables.values()
         for constraint in table.constraints
-        if constraint.name and getattr(constraint, "_create_rule", None) is not None
+        # An unnamed constraint's `name` is SQLAlchemy's `_NoneName` sentinel
+        # rather than a string, so this narrows as well as filters.
+        if isinstance(constraint.name, str)
+        and getattr(constraint, "_create_rule", None) is not None
     )
 
 
