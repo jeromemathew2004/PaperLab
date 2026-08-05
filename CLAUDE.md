@@ -6,9 +6,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Build in progress on the `develop` branch.** `docs/build-plan.md` is the authoritative record of what is built, what is next, and how to verify the checkout — **read it first**, since it is kept current as work lands and this section is not a substitute for it.
 
-As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, the full `core/parser/` ingestion module, and `core/chunking/` (recursive + fixed strategies) exist and are green. Nothing downstream of chunking exists yet — embeddings, vector store, retrieval, reranking, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
+As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, the full `core/parser/` ingestion module, `core/chunking/` (recursive + fixed strategies), and `core/embeddings/` (`bge-small` + `e5-base`) exist and are green. Nothing downstream of embeddings exists yet — vector store, retrieval, reranking, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
 
 Environment: `uv sync --extra dev`, then `uv run pytest -m "not integration"`. Tests that download model weights or call live services are marked `integration` and excluded from the default run and from CI.
+
+## Branch rule (`main` is not a mirror of `develop`)
+
+All work happens on `develop`. **`main` must never contain the planning or process documents** — `CLAUDE.md`, `PROGRESS.md`, `PRD.md`, `system_design_document.md`, `implementation_plan.md`, `suggested_model_architecture.md`, or `docs/` (ADRs included). `main` today holds only `README.md` + `LICENSE`, on an orphan commit with unrelated history; at release it gains the shipped code and nothing else.
+
+Practical consequence: **never run `git push --force origin develop:main`** or merge `develop` into `main` wholesale — both would publish every file above. The release procedure is an explicit allowlist copy, written out in `docs/build-plan.md` § Branches. Anything on `main` that needs to reference a doc links to it on `develop` via a `../../blob/develop/…` URL.
 
 ## The Three Planning Documents
 

@@ -8,32 +8,85 @@ those phases onto calendar days and records the current position.
 
 - **`develop`** — every development commit lands here, and it is pushed to GitHub
   as the working branch (off-machine backup). This is the source of truth for the
-  build.
-- **`main`** — the repository's default branch and public landing page. It holds
-  **only `README.md` and `LICENSE`**, on an orphan commit with no shared history
-  with `develop`. It is deliberately not a snapshot of the build.
+  build, and the **only** branch that carries the planning and process documents.
+- **`main`** — the repository's default branch and public face. Today it holds
+  only `README.md` and `LICENSE`, on an orphan commit with no shared history with
+  `develop`. At release it gains the **shipped code and nothing else**.
 
-**Filling in `main` at release time** is therefore not a normal merge — the two
-branches have unrelated histories. Use whichever the situation calls for:
+### What `main` must never contain
+
+The planning and process documents stay on `develop` permanently. They are how
+the project was built, not what was built, and the public branch is not the place
+for them:
+
+`CLAUDE.md` · `PROGRESS.md` · `PRD.md` · `system_design_document.md` ·
+`implementation_plan.md` · `suggested_model_architecture.md` · `docs/`
+
+`docs/` is excluded **entirely**, ADRs included. Anything on `main` that wants to
+reference an ADR links to it on `develop` with a `../../blob/develop/…` URL, the
+way the README's build-plan link already does.
+
+### Releasing to `main`
+
+Because of the exclusion list, releasing is **not** a merge or a force-push —
+`git push --force origin develop:main` would publish every document above and is
+specifically the wrong command here. Instead, copy the allowed paths onto `main`
+explicitly. An allowlist, not a delete-list: a file added later is off `main`
+until someone consciously adds it.
 
 ```bash
-# Option A: main becomes the release state outright (simplest)
-git push --force origin develop:main
-
-# Option B: preserve main's existing commit and merge on top
-git checkout main && git merge develop --allow-unrelated-histories
+git checkout main
+git checkout develop -- \
+  core/ api/ frontend/ tests/ configs/ docker/ \
+  pyproject.toml uv.lock .python-version .gitignore .gitattributes .github/
+git status              # confirm nothing from the exclusion list is staged
+git commit -m "Release v1"
 ```
 
-Do not do either until the full feature set is usable end to end.
+`README.md` and `LICENSE` are deliberately absent from that list: `main` owns its
+own README (a landing page, not the development one), so copying `develop`'s over
+it would be a regression.
+
+**Outstanding fix on `main`:** its README links to `PRD.md`,
+`system_design_document.md`, `implementation_plan.md` and four ADRs using
+*relative* paths. Those files are not on `main` and never will be, so the links
+are already broken there. Repoint them at `develop`
+(`../../blob/develop/PRD.md`, and so on) the way the build-plan link on line 11
+already does. Worth doing before Day 29 — it is a visible defect on the
+repository's landing page.
+
+Do not release until the full feature set is usable end to end.
 
 ---
 
 ## Current position
 
-**Last completed:** Day 4 — chunking (`core/chunking/`).
+**Last completed:** Day 5 part 1 — embeddings (`core/embeddings/`).
 
-**Next up:** Day 5 — embeddings (shared `SentenceTransformerEmbedder`) and the
-Chroma `VectorStore`.
+**Next up:** Day 5 part 2 — the ChromaDB `VectorStore`. Nothing is half-written;
+`core/retrieval/vector_store/` is still a docstring-only `__init__.py`, so this
+starts from a clean slate. What the design already commits you to:
+
+- A `VectorStore` ABC over insert / search / delete / reindex
+  (`system_design_document.md` §327-345), with `ChromaVectorStore` behind it via
+  `langchain-chroma` — the one sanctioned LangChain dependency (ADR-0003).
+- Collections namespaced `{embedding_model}::{version}`, taking
+  `embedding_model` from `Embedder.name` (`bge-small`, not the Hugging Face id)
+  and the width from `Embedder.dimension`, which is readable without loading
+  weights — that is why the property exists.
+- **Known wrinkle to resolve first:** Chroma collection names are restricted to
+  `[a-zA-Z0-9][a-zA-Z0-9._-]{1,61}[a-zA-Z0-9]`, so `bge-small::v1` is *not* a
+  legal name — the colons are rejected. Decide deliberately whether to keep
+  `::` as the logical namespace and sanitize on the way into Chroma (recording
+  the logical name in collection metadata), or to change the separator in the
+  design doc. Whichever way it goes, record it, because §345 currently states
+  the `::` form as the contract.
+- Chunk provenance (`document_checksum`, `page_number`, `section`,
+  `section_title`) rides along as Chroma metadata so a retrieved vector can be
+  turned back into a citation without a Postgres round-trip.
+
+Day 5's embedder half is done and green; the checkpoint at the end of Days 6-7
+(a PDF ingesting end to end) is still the next real milestone.
 
 ### How to verify the checkout is healthy before resuming
 
@@ -45,7 +98,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is also exactly what CI runs. As of the last commit:
-184 tests, 39 files type-checked, no lint findings.
+222 tests passing (9 integration tests deselected), 43 files type-checked, no
+lint findings.
 
 ### Done
 
@@ -60,11 +114,18 @@ All four must pass; that is also exactly what CI runs. As of the last commit:
   ABC, `SpanChunker` base (section isolation, overlap packing, exact page
   attribution), `RecursiveChunker` (registered `recursive`, the v1 default) and
   `FixedChunker` (registered `fixed`, the comparison baseline). 59 tests.
+- **Day 5 (part 1)** — `core/embeddings/`: `Embedder` ABC with separate
+  `embed_query` / `embed_passages` (both MVP models are asymmetric),
+  `EmbeddingModelSpec` holding everything that differs per checkpoint, and
+  `SentenceTransformerEmbedder` with lazy thread-safe weight loading, a
+  declared-vs-actual dimension check, and forced L2 normalization.
+  `BgeSmallEmbedder` (registered `bge-small`, the v1 default) and
+  `E5BaseEmbedder` (registered `e5-base`). 38 unit tests + 9 integration.
 
 ### Not yet started
 
-Everything from Day 5 onward. No embedder, vector store, retriever, reranker,
-LLM provider, API, frontend, or evaluation code exists yet — the directories are
+Everything from Day 5 part 2 onward. No vector store, retriever, reranker, LLM
+provider, API, frontend, or evaluation code exists yet — those directories are
 scaffolded with docstring-only `__init__.py` files.
 
 ---
@@ -107,9 +168,10 @@ component ships one or two implementations behind a clean interface.
 - **Day 1** ✅ Docs, ADRs, tooling, registry, CI.
 - **Days 2-3** ✅ `core/parser/` — loading, validation, metadata, sections.
 - **Day 4** ✅ `core/chunking/` — recursive (default) + fixed (baseline).
-- **Day 5** Embeddings (shared `SentenceTransformerEmbedder`, registered
-  `bge-small` / `e5-base`) + ChromaDB `VectorStore`, collections namespaced
-  `{embedding_model}::{version}`.
+- **Day 5** ✅ Embeddings (shared `SentenceTransformerEmbedder`, registered
+  `bge-small` / `e5-base`). ⬜ ChromaDB `VectorStore`, collections namespaced
+  `{embedding_model}::{version}` — see "Current position" for the collection-name
+  constraint to settle first.
 - **Days 6-7** Postgres + Alembic; `Paper`/`Chunk`/`IndexVersion` tables; wire
   ingestion to persist there alongside the vector store.
   **Checkpoint:** a PDF ingests end to end (validate → parse → chunk → embed →
