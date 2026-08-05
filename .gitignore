@@ -23,9 +23,17 @@ htmlcov/
 .env.*
 !.env.example
 
-# Runtime data (ingested PDFs, persistent Chroma store, Postgres volumes)
+# Runtime data (persistent Chroma store, caches, exports, Postgres volumes).
+# All generated state lives under data/ so "delete the generated state" is one
+# safe action -- see core/services.py AppSettings.
 data/
 storage/
+
+# Source PDFs: inputs, often licence-restricted, and never in repository history.
+# The directory itself is tracked via .gitkeep so a fresh checkout has somewhere
+# to put papers.
+datasets/papers/*
+!datasets/papers/.gitkeep
 
 # Node / frontend
 frontend/node_modules/

@@ -222,6 +222,38 @@ benchmarks, experiments) constructs its retriever *after* ingesting a fixed
 corpus, so nothing is currently bitten. Implement it with the endpoint that
 fires it.
 
+### The `rag` CLI — added out of schedule
+
+Not on the original plan; added because there was no way to put real papers
+through the pipeline. `IngestionService.ingest()` was reachable only from
+Python, so "drop PDFs in a folder" did nothing and the engine had never been run
+against a real paper.
+
+`cli/` is a Typer app with one command per module and an explicit registry in
+`cli/app.py`, so a new command is one file plus one list entry and touches no
+existing command. `rag ingest` and `rag ask` ship; `papers`, `stats`,
+`evaluate`, `compare`, `review` and `benchmark` land the same way.
+
+**The CLI holds no business logic.** Both commands resolve settings, ask
+`core/services.py` for a finished service, and format the result. That module is
+the composition root — the single place settings become wired objects — and the
+REST API will call the same functions, so there is one implementation of the
+platform's behaviour rather than one per surface. It is also the seed of the
+Phase 4 `PipelineBuilder`: component choices are already registry names resolved
+through `core/registry.py`, so the builder becomes "read YAML into `AppSettings`
+and call these functions", not a second wiring mechanism.
+
+Generated state lives under `data/` (git-ignored) and source PDFs under
+`datasets/papers/` (git-ignored, `.gitkeep` tracked); both are configurable by
+environment variable or flag, and created on first run.
+
+**Known limits, deliberate:** `build_retriever` only builds `dense` from
+settings, because BM25 and hybrid need the chunk corpus in memory — the same gap
+as the lexical-index refresh above, and it raises with that reason rather than
+half-working. `rag ingest` needs PostgreSQL and has **not been run end to end**;
+`rag ask` is verified against an empty index and returns the deterministic
+refusal correctly.
+
 **Next up:** Day 13 — the agent layer's foundation: deterministic non-LLM tools
 over the existing `core/` modules (`search_papers`, `retrieve_chunks`, `rerank`,
 `fetch_paper_metadata`), the shared `ResearchState`, and the specialist agents

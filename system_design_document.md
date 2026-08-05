@@ -913,11 +913,14 @@ core/
 ├── generation/   (prompts, pipeline strategies, citations, Answer)
 ├── evaluation/
 ├── engine.py     (RAGEngine — the question-answering entry point)
+├── services.py   (composition root: settings → wired services, shared by CLI + API)
 └── ingestion.py  (parse → chunk → embed → Postgres + Chroma)
 
 alembic/         (migrations; alembic.ini at the repository root)
 
 api/
+
+cli/              (the `rag` command; a thin shell over core/services.py)
 
 frontend/
 

@@ -32,6 +32,10 @@ dependencies = [
   # Multi-agent orchestration (docs/adr/0010-multi-agent-architecture.md).
   # langgraph-prebuilt supplies the agent/handoff constructors.
   "langgraph>=0.2",
+  # The `rag` CLI (cli/). Typer over argparse for the subcommand tree and
+  # generated --help, which is what keeps "add a command without touching the
+  # others" true as the command set grows. Library-first, ADR-0008.
+  "typer>=0.15",
   "python-dotenv>=1.0",
   "pyyaml>=6.0",
   # Validation at process edges only (config/prompt files, LLM structured
@@ -55,8 +59,13 @@ dev = [
   "types-PyYAML",
 ]
 
+[project.scripts]
+# The developer-facing entry point: `rag ingest`, `rag ask`, ... Available after
+# `uv sync` / `pip install -e .`; `python -m cli` works without installation.
+rag = "cli.app:main"
+
 [tool.hatch.build.targets.wheel]
-packages = ["core"]
+packages = ["core", "cli"]
 
 [tool.ruff]
 line-length = 100
