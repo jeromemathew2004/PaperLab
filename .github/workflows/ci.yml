@@ -49,6 +49,63 @@ jobs:
         # and in the nightly job, not on every PR.
         run: uv run pytest -m "not integration"
 
+  persistence:
+    name: Persistence tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # PostgreSQL is the only supported database and the schema uses
+    # Postgres-native types (JSONB, native enums, TIMESTAMPTZ), so the
+    # persistence layer is verified against a real server rather than a
+    # portable stand-in. These tests are `integration`-marked and therefore
+    # excluded from the default run above; `-m postgres` selects exactly the
+    # ones that need a database, leaving the model-downloading ones out.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: research_rag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/research_rag_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Migrations apply to an empty database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: uv run alembic upgrade head
+
+      - name: Migrations are reversible
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: uv run alembic downgrade base
+
+      - name: Persistence and end-to-end ingestion tests
+        run: uv run pytest -m postgres
+
   # Placeholder for the evaluation-regression gate described in CLAUDE.md.
   # Enabled once the Phase 2 benchmark dataset and benchmarks/baseline.json
   # exist; until then there is no ground truth to regress against.

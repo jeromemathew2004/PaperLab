@@ -61,38 +61,45 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 5 part 2 — the ChromaDB `VectorStore`
-(`core/retrieval/vector_store/`). Week 1 is code-complete except persistence.
+**Last completed:** Days 6-7 — Postgres persistence (`core/db/`, `alembic/`) and
+`core/ingestion.py`. **Week 1 is done and the checkpoint is met:** a PDF ingests
+end to end (validate → parse → chunk → embed → Chroma + Postgres).
 
-**Next up:** Days 6-7 — Postgres + Alembic, the `Paper`/`Chunk`/`IndexVersion`
-tables, and wiring ingestion to persist there alongside the vector store.
-Nothing is half-written. What the vector store already gives you:
+⚠️ **Unverified locally, and not yet pushed.** This machine has neither
+PostgreSQL nor Docker, so the 20 `postgres`-marked tests have never been
+executed — they are written and they collect, but CI is the first place they
+actually run.
 
-- `store.add(chunks)` embeds and upserts; chunk ids are deterministic, so the
-  Postgres write and the Chroma write can be reconciled by id without a
-  separate mapping table.
-- `SearchResult.chunk` round-trips every citation field (`document_checksum`,
-  `index`, `page_number`, `section`, `section_title`) out of Chroma metadata, so
-  the Postgres `Chunk` row is the durable record — not the only way to cite.
-- `store.collection_name` is the logical `{embedding_model}::{version}` string
-  that the `IndexVersion` row should store.
+**If you are resuming here, do this first:** push `develop` so CI runs, then
+read the `persistence` job. A green job is the real confirmation of Days 6-7;
+until then treat the database layer as written-but-unproven and expect the first
+run to surface something. The most likely candidates, in order: `alembic
+downgrade base` against a database with no `alembic_version` table (used by the
+`postgres_engine` fixture and by the CI "Migrations are reversible" step), the
+`TRUNCATE ... RESTART IDENTITY CASCADE` in `clean_tables`, and the
+`compare_metadata` drift assertion in `TestMigrationMatchesModels`, which is
+strict and may flag cosmetic differences the hand-written migration introduced.
 
-**Resolved wrinkle (the one this section previously flagged):** Chroma rejects
-`::` in collection names. Decision: keep `::` as the logical namespace and
-sanitize on the way into Chroma (`bge-small::v1` → `bge-small__v1`), recording
-the logical name in collection metadata. Written up in
-`system_design_document.md` §5 Vector Store, so §5 still states `::` as the
-contract and now also explains the physical mapping. Note the real constraint is
-3-512 characters, not the 3-63 this section originally claimed.
+**Next up:** Days 8-9 — `DenseRetriever`, `BM25Retriever`, `HybridRetriever`
+(RRF). Nothing is half-written. What is already in place for it:
 
-**Gotcha worth knowing before Days 6-7:** Chroma's *in-memory* backend is
-process-global — two clients built with default settings share one database, so
-in-memory stores are not isolated from each other. Pass distinct
-`persist_directory` values when isolation matters; the test suite gives each
-test its own `tmp_path`.
+- `VectorStore.search` / `search_by_vector` return `SearchResult(chunk, score)`
+  with score as *similarity* (higher is better), so RRF can fuse rankings from
+  different retrievers without normalising directions first.
+- Typed filters (`document_checksums`, `sections`) already exist on the store,
+  so a retriever restricted to a subset of papers needs no new plumbing.
+- `tests/fixtures/embedder.py` (`KeywordEmbedder`) gives exact, predictable
+  similarity scores — built for reuse by exactly these tests.
+- BM25 needs the chunk text, which `ChunkRepository.list_for_paper` now serves
+  from Postgres; the vector store is not the only source of chunk text.
 
-The checkpoint at the end of Days 6-7 (a PDF ingesting end to end) is the next
-real milestone.
+**Two-store consistency (decided in Days 6-7, worth not re-litigating):**
+Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
+Postgres commits the paper as `processing` with its chunks, then Chroma takes
+the vectors, then Postgres flips to `ready`. A vector-write failure marks the
+paper `failed` and re-raises. Nothing is ever `ready` without vectors behind it,
+which is the one state that would silently return empty results for a paper the
+user can see listed.
 
 ### How to verify the checkout is healthy before resuming
 
@@ -103,9 +110,23 @@ uv run mypy
 uv run pytest -m "not integration"
 ```
 
-All four must pass; that is also exactly what CI runs. As of the last commit:
-280 tests passing (9 integration tests deselected), 48 files type-checked, no
-lint findings.
+All four must pass; that is exactly what CI's `quality` job runs. As of the last
+commit: 293 tests passing (29 integration tests deselected), 58 files
+type-checked, no lint findings.
+
+The database tests are a separate gate, matching CI's `persistence` job. They
+need a PostgreSQL and **truncate every table between tests**, so give them their
+own database:
+
+```bash
+export TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/research_rag_test
+uv run alembic upgrade head
+uv run pytest -m postgres
+```
+
+`-m postgres` selects the 20 tests that need a database and leaves out the 9
+that download model weights. Both sets are also marked `integration`, so neither
+runs by default.
 
 ### Done
 
@@ -144,11 +165,22 @@ lint findings.
   dict. 58 unit tests, plus a reusable `KeywordEmbedder` test fake that the
   Days 8-9 retrievers will share.
 
+- **Days 6-7** — `core/db/`: SQLAlchemy models for `paper`/`chunk`/`index_version`
+  (Postgres-native — JSONB, native `paper_status` enum, `TIMESTAMPTZ`, CASCADE
+  delete, CHECK constraints), Alembic with a hand-written initial migration, the
+  three repositories, and a `UnitOfWork` that bundles them into one transaction
+  so ingestion logic is unit-testable without a database. `core/ingestion.py`
+  wires the whole Week 1 stack together. Chunk rows use the *deterministic*
+  chunk id as their primary key, so Postgres and Chroma reconcile by key with no
+  mapping table. 13 unit tests + 20 `postgres`-marked integration tests (never
+  yet executed — see "Current position"), plus a second CI job running them
+  against a PostgreSQL 16 service container.
+
 ### Not yet started
 
-Everything from Days 6-7 onward. No Postgres persistence, retriever, reranker,
-LLM provider, agent layer, API, frontend, or evaluation code exists yet — those
-directories are scaffolded with docstring-only `__init__.py` files.
+Everything from Days 8-9 onward. No retriever, reranker, LLM provider, agent
+layer, API, frontend, or evaluation code exists yet — those directories are
+scaffolded with docstring-only `__init__.py` files.
 
 ---
 
@@ -172,6 +204,8 @@ directories are scaffolded with docstring-only `__init__.py` files.
 | Retrieval | Dense + BM25 + Hybrid (RRF), all registered and user-selectable |
 | Evaluation dataset | ~12-15 papers, thematically clustered, LLM-assisted labels with ~20% manually validated, versioned |
 | Evaluation metrics (v1) | Retrieval: Recall@K, Precision@K, MRR, nDCG. Generation: Faithfulness, Answer Relevancy. Context Precision/Recall and Citation Faithfulness *scoring* are fast-follow — citation generation itself ships in v1 |
+| Database | PostgreSQL only, schema deliberately Postgres-native (JSONB, native enums, `TIMESTAMPTZ`). No SQLite fallback — logic is unit-tested against fake repositories via `UnitOfWork`, and the real schema by `postgres`-marked tests in CI |
+| Migrations | Alembic, URL read from `DATABASE_URL` in `alembic/env.py` rather than `alembic.ini`, so app and migrations can never target different databases |
 | Registry | `register(category, name)` decorator per interface category so config strings resolve without a central if/elif chain |
 | Prompt versioning | `prompts/*.yaml` (id, version, description, template) from day one; DB-backed `PromptTemplate` once Postgres exists |
 | `Answer` object | Carries `text`, `citations`, `retrieved_chunks`, `reranked_chunks`, `final_prompt` — the last two are what make Faithfulness scoring possible, not logging polish |
@@ -195,10 +229,12 @@ component ships one or two implementations behind a clean interface.
 - **Day 5** ✅ Embeddings (shared `SentenceTransformerEmbedder`, registered
   `bge-small` / `e5-base`). ✅ ChromaDB `VectorStore`, collections namespaced
   `{embedding_model}::{version}` logically and sanitized into Chroma's charset.
-- **Days 6-7** Postgres + Alembic; `Paper`/`Chunk`/`IndexVersion` tables; wire
-  ingestion to persist there alongside the vector store.
-  **Checkpoint:** a PDF ingests end to end (validate → parse → chunk → embed →
-  store in Chroma + Postgres) from a script.
+- **Days 6-7** ✅ Postgres + Alembic; `Paper`/`Chunk`/`IndexVersion` tables;
+  `core/ingestion.py` persists to Postgres alongside the vector store.
+  **Checkpoint met** (pending a green CI `persistence` job — see "Current
+  position"): a PDF ingests end to end (validate → parse → chunk → embed →
+  store in Chroma + Postgres), covered by
+  `tests/integration/test_ingestion_end_to_end.py`.
 
 ### Week 2 — Retrieval, reranking, LLM providers, agent layer
 
@@ -311,10 +347,15 @@ the project's actual thesis.
   architect, implement, review, test, document.
 - **Commits:** at the boundary of each coherent, test-passing unit of work;
   several per day while actively building a component.
+- **Pushes:** *not* after every commit. Push only at the boundary of a finished,
+  test-passing unit of work — the remote is the off-machine backup of completed
+  work, not a mirror of work in progress. Never push as a reflex after
+  committing; offer it and let the decision be made.
 - **Definition of done for a module:** type hints, docstrings, unit tests,
   `ruff`/`mypy`/`pytest` green, and docs updated in the same commit.
 - **Integration tests:** anything that downloads real model weights or calls a
   live service is marked `@pytest.mark.integration` and excluded from the default
-  run, so CI stays fast.
+  run, so CI stays fast. Tests needing a live PostgreSQL carry `postgres` as
+  well, so CI can select them without the model-downloading ones.
 - **`PROGRESS.md`:** updated with resume-friendly milestone descriptions as work
   lands.

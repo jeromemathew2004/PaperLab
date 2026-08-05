@@ -38,6 +38,9 @@ dependencies = [
   # output, API payloads, settings). See docs/adr/0007-pydantic-at-the-edges.md.
   "pydantic>=2.9",
   "pydantic-settings>=2.5",
+  "sqlalchemy>=2.0",
+  "alembic>=1.19.0",
+  "psycopg[binary]>=3.2",
 ]
 
 [project.optional-dependencies]
@@ -94,4 +97,5 @@ testpaths = ["tests"]
 addopts = "-ra -q --strict-markers"
 markers = [
   "integration: downloads real models or calls real network services; excluded from default CI run",
+  "postgres: needs a live PostgreSQL (TEST_DATABASE_URL / DATABASE_URL). Always also marked integration, so these stay out of the default run; CI selects them with -m postgres against a service container",
 ]

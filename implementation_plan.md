@@ -16,10 +16,14 @@ core/
 ├── embeddings/
 ├── retrieval/
 ├── reranking/
+├── db/           (SQLAlchemy models, session, repositories, unit of work)
 ├── llm/          (LLMProvider ABC + ollama / openai_compatible)
 ├── agents/       (supervisor, orchestrator, specialists, tools)
 ├── generation/
-└── evaluation/
+├── evaluation/
+└── ingestion.py  (parse → chunk → embed → Postgres + Chroma)
+
+alembic/         (migrations; alembic.ini at the repository root)
 
 api/
 

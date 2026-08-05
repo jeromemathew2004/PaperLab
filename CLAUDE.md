@@ -16,9 +16,11 @@ Goal-Driven Execution: Define clear success criteria and loop until verified. Tr
 
 **Build in progress on the `develop` branch.** `docs/build-plan.md` is the authoritative record of what is built, what is next, and how to verify the checkout — **read it first**, since it is kept current as work lands and this section is not a substitute for it.
 
-As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, the full `core/parser/` ingestion module, `core/chunking/` (recursive + fixed strategies), `core/embeddings/` (`bge-small` + `e5-base`), and `core/retrieval/vector_store/` (`VectorStore` ABC + `ChromaVectorStore`) exist and are green. Nothing downstream of the vector store exists yet — Postgres persistence, retrieval strategies, reranking, `core/llm/`, `core/agents/`, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
+As of the last update: tooling (`uv`, ruff, mypy, pytest), CI, `core/registry.py`, the full `core/parser/` ingestion module, `core/chunking/` (recursive + fixed strategies), `core/embeddings/` (`bge-small` + `e5-base`), `core/retrieval/vector_store/` (`VectorStore` ABC + `ChromaVectorStore`), `core/db/` (Paper/Chunk/IndexVersion + Alembic), and `core/ingestion.py` (the end-to-end PDF → Postgres + Chroma path) exist and are green. Nothing downstream exists yet — retrieval strategies, reranking, `core/llm/`, `core/agents/`, generation, evaluation, `api/`, and `frontend/` are scaffolded directories with docstring-only `__init__.py` files. Do not assume a module exists because the design docs describe it; check the tree.
 
-Environment: `uv sync --extra dev`, then `uv run pytest -m "not integration"`. Tests that download model weights or call live services are marked `integration` and excluded from the default run and from CI.
+Environment: `uv sync --extra dev`, then `uv run pytest -m "not integration"`. Tests that download model weights or call live services are marked `integration` and excluded from the default run.
+
+**PostgreSQL is the only supported database** and the schema is deliberately Postgres-native (JSONB, native enums, `TIMESTAMPTZ`) — there is no SQLite fallback, because a fallback never used in production is a second schema to keep correct. Business logic is unit-tested against fake repositories via `core/db/unit_of_work.py`; the SQL itself is covered by tests marked **both** `integration` and `postgres`, which CI runs against a service container (`-m postgres`). They need `TEST_DATABASE_URL` (or `DATABASE_URL`) and **truncate every table between tests**, so never point them at a database you care about.
 
 ## Branch rule (`main` is not a mirror of `develop`)
 
@@ -36,7 +38,7 @@ Read all three before writing code — each answers a different question, and th
 
 ### Single source of truth (avoid re-introducing drift)
 
-The API endpoint contract lives in exactly one place: `system_design_document.md` §7. `implementation_plan.md` Phase 4 intentionally references that section instead of re-listing endpoints — once FastAPI exists, its auto-generated OpenAPI spec (`/docs`) becomes the real ground truth and §7 should be kept in sync with it, not duplicated a third time. Similarly, the folder structure in `system_design_document.md` §9 and the top of `implementation_plan.md` must stay identical (`core/{parser,chunking,embeddings,retrieval,reranking,llm,agents,generation,evaluation}` + `api/`, `frontend/`, `experiments/`, `configs/`, `datasets/`, `benchmarks/`, `docker/`, `docs/`, `tests/`, `.github/workflows/`) — if you change one, update the other (and this line).
+The API endpoint contract lives in exactly one place: `system_design_document.md` §7. `implementation_plan.md` Phase 4 intentionally references that section instead of re-listing endpoints — once FastAPI exists, its auto-generated OpenAPI spec (`/docs`) becomes the real ground truth and §7 should be kept in sync with it, not duplicated a third time. Similarly, the folder structure in `system_design_document.md` §9 and the top of `implementation_plan.md` must stay identical (`core/{parser,chunking,embeddings,retrieval,reranking,db,llm,agents,generation,evaluation}` + `core/ingestion.py`, `alembic/`, `api/`, `frontend/`, `experiments/`, `configs/`, `datasets/`, `benchmarks/`, `docker/`, `docs/`, `tests/`, `.github/workflows/`) — if you change one, update the other (and this line).
 
 ## Architecture Summary
 
@@ -54,7 +56,7 @@ The API endpoint contract lives in exactly one place: `system_design_document.md
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and PR to `main`/`master`/`develop`: `ruff check`, `ruff format --check`, `mypy`, then `pytest -m "not integration"`. Run all four locally before committing — they are the definition of done for any module.
+`.github/workflows/ci.yml` runs on every push and PR to `main`/`master`/`develop`. The `quality` job runs `ruff check`, `ruff format --check`, `mypy`, then `pytest -m "not integration"` — run all four locally before committing, they are the definition of done for any module. A second `persistence` job spins up a PostgreSQL 16 service container, applies and reverses the migrations, and runs `pytest -m postgres`; that job is the only place the real schema is exercised, so a change to `core/db/` or a migration is not verified until CI is green.
 
 The evaluation-regression gate is stubbed in comments in that workflow and gets enabled once the Phase 2 benchmark dataset and `benchmarks/baseline.json` exist: a PR then fails if retrieval (nDCG@10) or generation (Faithfulness) regresses beyond a defined threshold. Treat new core-engine code as needing to pass lint/type-check/tests from the start, not as an afterthought.
 

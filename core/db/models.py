@@ -1,0 +1,204 @@
+"""SQLAlchemy models for the tables Days 6-7 needs: paper, chunk, index_version.
+
+The schema targets PostgreSQL specifically rather than the intersection of
+Postgres and SQLite -- ``JSONB`` for list-valued bibliographic fields,
+``TIMESTAMP WITH TIME ZONE`` for every timestamp, native ``UUID`` keys. Unit
+tests isolate logic behind the repository interfaces instead of running a
+portable schema against SQLite, and the real schema is exercised by the
+``integration``-marked tests against a live Postgres (see ``tests/integration/``
+and the CI workflow).
+
+Only the three tables the ingestion path needs exist yet. ``Citation``,
+``SearchLog``, ``PipelineConfiguration``, ``Experiment``, ``Evaluation``,
+``Dataset``, ``PromptTemplate`` and ``Job`` are specified in
+``system_design_document.md`` §8 and arrive with the features that use them.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from enum import StrEnum
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy import Enum as SAEnum
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from core.parser.document import SectionKind
+
+__all__ = ["Base", "Chunk", "IndexVersion", "Paper", "PaperStatus"]
+
+_CHECKSUM_LENGTH = 64
+"""SHA-256 hex digest length. Fixed-width, so the column is ``CHAR``-like rather
+than unbounded text."""
+
+
+def _enum_values(enum_class: type[StrEnum]) -> list[str]:
+    """Persist an enum by its ``value``, not its member name.
+
+    SQLAlchemy stores enum *names* by default, which would put ``'PROCESSING'``
+    and ``'METHODOLOGY'`` in columns that ``system_design_document.md`` §8 and
+    every other layer of this project spell in lowercase. Passing this as
+    ``values_callable`` keeps the database agreeing with the domain objects.
+    """
+    return [member.value for member in enum_class]
+
+
+class Base(DeclarativeBase):
+    """Declarative base for every table in this project."""
+
+
+class PaperStatus(StrEnum):
+    """Lifecycle of an uploaded paper (``system_design_document.md`` §8)."""
+
+    PROCESSING = "processing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class Paper(Base):
+    """An uploaded PDF and its best-effort bibliographic metadata.
+
+    Metadata fields are nullable because extraction is heuristic and frequently
+    comes up empty (``core.parser.document.PaperMetadata``) -- a paper with no
+    detectable DOI is still a valid, searchable paper, so the schema must not
+    demand one.
+    """
+
+    __tablename__ = "paper"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+
+    checksum: Mapped[str] = mapped_column(String(_CHECKSUM_LENGTH), unique=True, index=True)
+    """SHA-256 of the file bytes. Unique because it *is* the dedup rule: the same
+    paper re-uploaded under a different filename must collide here."""
+
+    title: Mapped[str | None] = mapped_column(Text)
+    abstract: Mapped[str | None] = mapped_column(Text)
+    doi: Mapped[str | None] = mapped_column(Text)
+    year: Mapped[int | None] = mapped_column(Integer)
+
+    authors: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    """JSONB rather than a join table: authors are read as a whole list, never
+    queried individually in v1, and never shared between papers as entities."""
+
+    keywords: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+    storage_path: Mapped[str] = mapped_column(Text)
+    page_count: Mapped[int] = mapped_column(Integer)
+
+    status: Mapped[PaperStatus] = mapped_column(
+        # Native PG enum: three stable values, so DB-level enforcement is worth
+        # the ALTER TYPE cost on the rare occasion one is added.
+        SAEnum(
+            PaperStatus,
+            name="paper_status",
+            values_callable=_enum_values,
+        ),
+        default=PaperStatus.PROCESSING,
+        index=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    chunks: Mapped[list[Chunk]] = relationship(
+        back_populates="paper",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Chunk(Base):
+    """One retrievable span of a paper, mirroring what is stored in the vector DB.
+
+    The primary key is the *deterministic* chunk id from
+    ``core.chunking.chunk.make_chunk_id``, not a surrogate. Chroma stores its
+    vectors under the same id, so the two stores reconcile by key alone with no
+    mapping table, and re-ingesting an unchanged paper upserts in both.
+    """
+
+    __tablename__ = "chunk"
+    __table_args__ = (
+        UniqueConstraint("paper_id", "chunk_index", name="uq_chunk_paper_index"),
+        CheckConstraint("page_number >= 1", name="ck_chunk_page_number_positive"),
+        CheckConstraint("chunk_index >= 0", name="ck_chunk_index_non_negative"),
+        Index("ix_chunk_paper_id_section", "paper_id", "section"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+
+    paper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper.id", ondelete="CASCADE"), index=True
+    )
+
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    """0-based position in reading order. Named ``chunk_index`` in SQL because
+    ``index`` is a keyword there; the domain object calls it ``index``."""
+
+    text: Mapped[str] = mapped_column(Text)
+    page_number: Mapped[int] = mapped_column(Integer)
+
+    section: Mapped[SectionKind] = mapped_column(
+        # Non-native: rendered as VARCHAR + CHECK. SectionKind is documented as
+        # extensible, and adding a value to a native PG enum needs ALTER TYPE in
+        # a migration -- friction that buys nothing a CHECK does not. Using a
+        # bare String here instead would read back a plain str rather than a
+        # SectionKind, silently breaking the round trip.
+        SAEnum(
+            SectionKind,
+            native_enum=False,
+            # SQLAlchemy 2.0 defaults this to False, which would leave the
+            # column an unconstrained VARCHAR and make the comment above a lie.
+            create_constraint=True,
+            length=32,
+            name="ck_chunk_section",
+            values_callable=_enum_values,
+        ),
+        default=SectionKind.OTHER,
+    )
+    section_title: Mapped[str] = mapped_column(Text, default="")
+
+    paper: Mapped[Paper] = relationship(back_populates="chunks")
+
+
+class IndexVersion(Base):
+    """A vector-store collection: which embedding model produced it, and when.
+
+    Exists so a collection can always be traced back to the exact checkpoint that
+    built it. Switching embedding models creates a new row and a new collection
+    rather than mutating this one -- that is what makes reindexing explicit.
+    """
+
+    __tablename__ = "index_version"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+
+    collection_name: Mapped[str] = mapped_column(Text, unique=True, index=True)
+    """The logical ``{embedding_model}::{version}`` name, matching
+    ``VectorStore.collection_name`` -- not the sanitized physical name, which is
+    a Chroma implementation detail."""
+
+    embedding_model: Mapped[str] = mapped_column(Text)
+    """Registry name, e.g. ``bge-small``."""
+
+    embedding_model_id: Mapped[str] = mapped_column(Text)
+    """Fully qualified checkpoint, e.g. ``BAAI/bge-small-en-v1.5``."""
+
+    version: Mapped[str] = mapped_column(Text)
+    dimension: Mapped[int] = mapped_column(Integer)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
