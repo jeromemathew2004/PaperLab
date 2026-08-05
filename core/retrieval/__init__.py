@@ -8,5 +8,12 @@ importing the module that defines it.
 from core.retrieval.base import DEFAULT_TOP_K, Retriever
 from core.retrieval.bm25 import BM25Retriever
 from core.retrieval.dense import DenseRetriever
+from core.retrieval.hybrid import HybridRetriever
 
-__all__ = ["DEFAULT_TOP_K", "BM25Retriever", "DenseRetriever", "Retriever"]
+__all__ = [
+    "DEFAULT_TOP_K",
+    "BM25Retriever",
+    "DenseRetriever",
+    "HybridRetriever",
+    "Retriever",
+]

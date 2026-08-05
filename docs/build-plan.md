@@ -61,9 +61,9 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Days 6-7 — Postgres persistence (`core/db/`, `alembic/`) and
-`core/ingestion.py`. **Week 1 is done and the checkpoint is met:** a PDF ingests
-end to end (validate → parse → chunk → embed → Chroma + Postgres).
+**Last completed:** Days 8-9 — retrieval (`core/retrieval/`): `DenseRetriever`,
+`BM25Retriever`, and `HybridRetriever` (RRF), all registered and selectable.
+Week 1 and the first half of Week 2 are done.
 
 ⚠️ **Unverified locally, and not yet pushed.** This machine has neither
 PostgreSQL nor Docker, so the 20 `postgres`-marked tests have never been
@@ -80,18 +80,20 @@ downgrade base` against a database with no `alembic_version` table (used by the
 `compare_metadata` drift assertion in `TestMigrationMatchesModels`, which is
 strict and may flag cosmetic differences the hand-written migration introduced.
 
-**Next up:** Days 8-9 — `DenseRetriever`, `BM25Retriever`, `HybridRetriever`
-(RRF). Nothing is half-written. What is already in place for it:
+**Next up:** Day 10 — reranking, `bge-reranker-v2-m3` via `CrossEncoder`.
+Nothing is half-written. What is in place for it:
 
-- `VectorStore.search` / `search_by_vector` return `SearchResult(chunk, score)`
-  with score as *similarity* (higher is better), so RRF can fuse rankings from
-  different retrievers without normalising directions first.
-- Typed filters (`document_checksums`, `sections`) already exist on the store,
-  so a retriever restricted to a subset of papers needs no new plumbing.
-- `tests/fixtures/embedder.py` (`KeywordEmbedder`) gives exact, predictable
-  similarity scores — built for reuse by exactly these tests.
-- BM25 needs the chunk text, which `ChunkRepository.list_for_paper` now serves
-  from Postgres; the vector store is not the only source of chunk text.
+- `Retriever.retrieve` returns `tuple[SearchResult, ...]` best-first; a reranker
+  takes that list and reorders it, so the interface it consumes already exists.
+- Retrieve deep, rerank to shallow: ask a retriever for ~50 candidates and let
+  the reranker cut to the handful that reach the prompt. `HybridRetriever`'s
+  `candidate_k` already defaults to 50 for the same reason.
+- The reranker is a cross-encoder, so it needs `(query, chunk.text)` pairs — no
+  new data plumbing beyond what `SearchResult` carries.
+- **Unresolved:** `BM25Retriever` builds its index once at construction and does
+  not see later ingestion. Fine for the benchmark corpus, but the eventual
+  `RAGEngine`/API needs a deliberate answer for how the lexical index is
+  refreshed after an upload. Decide it when the engine is wired (Days 11-12).
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -111,7 +113,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 293 tests passing (29 integration tests deselected), 58 files
+commit: 345 tests passing (29 integration tests deselected), 65 files
 type-checked, no lint findings.
 
 The database tests are a separate gate, matching CI's `persistence` job. They
@@ -176,11 +178,19 @@ runs by default.
   yet executed — see "Current position"), plus a second CI job running them
   against a PostgreSQL 16 service container.
 
+- **Days 8-9** — `core/retrieval/`: `Retriever` ABC, `DenseRetriever`
+  (registered `dense`, wraps the vector store), `BM25Retriever` (`bm25`, on
+  `bm25s`, filtering via `weight_mask` so `k` survives filtering), and
+  `HybridRetriever` (`hybrid`, Reciprocal Rank Fusion). Fusion is on **rank**,
+  never score — cosine similarity and unbounded BM25 sums are not comparable, so
+  adding them would let whichever retriever produces larger numbers win.
+  52 unit tests.
+
 ### Not yet started
 
-Everything from Days 8-9 onward. No retriever, reranker, LLM provider, agent
-layer, API, frontend, or evaluation code exists yet — those directories are
-scaffolded with docstring-only `__init__.py` files.
+Everything from Day 10 onward. No reranker, LLM provider, agent layer, API,
+frontend, or evaluation code exists yet — those directories are scaffolded with
+docstring-only `__init__.py` files.
 
 ---
 
@@ -238,7 +248,7 @@ component ships one or two implementations behind a clean interface.
 
 ### Week 2 — Retrieval, reranking, LLM providers, agent layer
 
-- **Days 8-9** `DenseRetriever`, `BM25Retriever`, `HybridRetriever` (RRF).
+- **Days 8-9** ✅ `DenseRetriever`, `BM25Retriever`, `HybridRetriever` (RRF).
 - **Day 10** Reranking — `bge-reranker-v2-m3` via `CrossEncoder`.
 - **Day 11** `core/llm/` — `LLMProvider` ABC (completion, streaming, structured
   output, `supports_tools`), `OllamaProvider` (startup validation: installed,
