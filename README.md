@@ -153,6 +153,18 @@ uv sync --extra dev
 uv run pytest -m "not integration"
 ```
 
+Or, without `uv`:
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # .venv\Scripts\activate on Windows
+pip install -r requirements-dev.txt
+pytest -m "not integration"
+```
+
+`requirements.txt` (runtime) and `requirements-dev.txt` (runtime + dev) are pinned
+exports of `uv.lock`, regenerated with `uv export` rather than edited by hand — see
+[ADR-0001](docs/adr/0001-use-uv.md).
+
 Tests that download model weights or call a live service are marked `integration` and
 excluded from the default run.
 

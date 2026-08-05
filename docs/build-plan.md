@@ -38,7 +38,8 @@ until someone consciously adds it.
 git checkout main
 git checkout develop -- \
   core/ api/ frontend/ tests/ configs/ docker/ \
-  pyproject.toml uv.lock .python-version .gitignore .gitattributes .github/
+  pyproject.toml uv.lock requirements.txt requirements-dev.txt \
+  .python-version .gitignore .gitattributes .github/
 git status              # confirm nothing from the exclusion list is staged
 git commit -m "Release v1"
 ```
@@ -61,14 +62,14 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Days 8-9 — retrieval (`core/retrieval/`): `DenseRetriever`,
-`BM25Retriever`, and `HybridRetriever` (RRF), all registered and selectable.
-Week 1 and the first half of Week 2 are done.
+**Last completed:** Day 10 — reranking (`core/reranking/`): the `Reranker`
+interface and `CrossEncoderReranker`, registered as `bge-reranker-v2-m3`. Week 1
+and the retrieval half of Week 2 are done.
 
-⚠️ **Unverified locally, and not yet pushed.** This machine has neither
-PostgreSQL nor Docker, so the 20 `postgres`-marked tests have never been
-executed — they are written and they collect, but CI is the first place they
-actually run.
+⚠️ **The database layer is still unverified, and nothing is pushed.** This
+machine has neither PostgreSQL nor Docker, so the 20 `postgres`-marked tests
+have never been executed — they are written and they collect, but CI is the
+first place they actually run.
 
 **If you are resuming here, do this first:** push `develop` so CI runs, then
 read the `persistence` job. A green job is the real confirmation of Days 6-7;
@@ -80,20 +81,24 @@ downgrade base` against a database with no `alembic_version` table (used by the
 `compare_metadata` drift assertion in `TestMigrationMatchesModels`, which is
 strict and may flag cosmetic differences the hand-written migration introduced.
 
-**Next up:** Day 10 — reranking, `bge-reranker-v2-m3` via `CrossEncoder`.
-Nothing is half-written. What is in place for it:
+The 8 reranking integration tests are also unrun locally — they download ~2GB of
+weights, and like the embedding ones they are excluded from CI by design. Run
+them deliberately (`uv run pytest -m integration`) before trusting any claim
+about ranking *quality*; the unit suite proves the wiring, not the model.
 
-- `Retriever.retrieve` returns `tuple[SearchResult, ...]` best-first; a reranker
-  takes that list and reorders it, so the interface it consumes already exists.
-- Retrieve deep, rerank to shallow: ask a retriever for ~50 candidates and let
-  the reranker cut to the handful that reach the prompt. `HybridRetriever`'s
-  `candidate_k` already defaults to 50 for the same reason.
-- The reranker is a cross-encoder, so it needs `(query, chunk.text)` pairs — no
-  new data plumbing beyond what `SearchResult` carries.
+**Next up:** Day 11 — `core/llm/`: the `LLMProvider` ABC, `OllamaProvider`, and
+`OpenAICompatibleProvider`. Nothing is half-written. What is in place for it:
+
+- Both providers wrap LangChain chat models and yield a `BaseChatModel`
+  (ADR-0009); `langchain-ollama` and `langchain-openai` are already dependencies.
+- `supports_tools` is a real capability flag the Day-14 orchestrator branches on,
+  not documentation — small local models degrade at tool calling first.
+- `OllamaProvider` validates at startup (installed, running, model present) with
+  an actionable error, and never auto-downloads a model.
 - **Unresolved:** `BM25Retriever` builds its index once at construction and does
   not see later ingestion. Fine for the benchmark corpus, but the eventual
   `RAGEngine`/API needs a deliberate answer for how the lexical index is
-  refreshed after an upload. Decide it when the engine is wired (Days 11-12).
+  refreshed after an upload. Decide it when the engine is wired (Day 12).
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -113,8 +118,14 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 345 tests passing (29 integration tests deselected), 65 files
+commit: 385 tests passing (37 integration tests deselected), 69 files
 type-checked, no lint findings.
+
+Contributors who would rather not adopt `uv` can install from the committed
+`requirements.txt` / `requirements-dev.txt` instead. **Both are generated from
+`uv.lock` and must be regenerated, not hand-edited, after any dependency
+change** — the exact `uv export` commands are in each file's header and in
+`docs/adr/0001-use-uv.md`.
 
 The database tests are a separate gate, matching CI's `persistence` job. They
 need a PostgreSQL and **truncate every table between tests**, so give them their
@@ -186,10 +197,22 @@ runs by default.
   adding them would let whichever retriever produces larger numbers win.
   52 unit tests.
 
+- **Day 10** — `core/reranking/`: `Reranker` ABC and `CrossEncoderReranker` on
+  sentence-transformers' `CrossEncoder`, with `BgeRerankerV2M3` binding the
+  Apache-2.0 `BAAI/bge-reranker-v2-m3` checkpoint to the config name
+  `bge-reranker-v2-m3` (ADR-0004). Scoring delegates to `CrossEncoder.rank`
+  rather than `predict`-and-sort (ADR-0008) — it is the library's name for this
+  exact operation and returns `corpus_id` indices, which is all the wrapping
+  needed to map scores back onto the original `SearchResult` objects. The
+  reranker's score **replaces** the retriever's rather than blending with it
+  (different models, different scales — the same trap RRF avoids), and score
+  ties preserve retrieval order, so a reranker that cannot separate two chunks
+  defers rather than reshuffling. 40 unit tests + 8 integration.
+
 ### Not yet started
 
-Everything from Day 10 onward. No reranker, LLM provider, agent layer, API,
-frontend, or evaluation code exists yet — those directories are scaffolded with
+Everything from Day 11 onward. No LLM provider, agent layer, API, frontend, or
+evaluation code exists yet — those directories are scaffolded with
 docstring-only `__init__.py` files.
 
 ---
@@ -198,7 +221,7 @@ docstring-only `__init__.py` files.
 
 | Area | Decision |
 |---|---|
-| Dependency/env manager | `uv`, `uv.lock` committed (ADR-0001) |
+| Dependency/env manager | `uv`, `uv.lock` committed (ADR-0001). `requirements*.txt` are committed too, but as *generated exports* of the lock — regenerate with `uv export`, never hand-edit |
 | Python | 3.11, pinned, single version in CI |
 | Build backend | `hatchling` |
 | PDF loading | `pypdf` directly, behind the `DocumentLoader` interface (ADR-0003, amended) |
@@ -249,7 +272,7 @@ component ships one or two implementations behind a clean interface.
 ### Week 2 — Retrieval, reranking, LLM providers, agent layer
 
 - **Days 8-9** ✅ `DenseRetriever`, `BM25Retriever`, `HybridRetriever` (RRF).
-- **Day 10** Reranking — `bge-reranker-v2-m3` via `CrossEncoder`.
+- **Day 10** ✅ Reranking — `bge-reranker-v2-m3` via `CrossEncoder`.
 - **Day 11** `core/llm/` — `LLMProvider` ABC (completion, streaming, structured
   output, `supports_tools`), `OllamaProvider` (startup validation: installed,
   running, model present, actionable error, never auto-download),
