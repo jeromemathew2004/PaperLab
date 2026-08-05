@@ -66,22 +66,41 @@ Do not release until the full feature set is usable end to end.
 interface and `CrossEncoderReranker`, registered as `bge-reranker-v2-m3`. Week 1
 and the retrieval half of Week 2 are done.
 
-⚠️ **The database layer is still unverified, and nothing is pushed.** This
-machine has neither PostgreSQL nor Docker, so the 20 `postgres`-marked tests
-have never been executed — they are written and they collect, but CI is the
-first place they actually run.
+✅ **Pushed, and CI is green on both jobs.** The `persistence` job ran the
+`postgres`-marked tests against a real PostgreSQL 16 for the first time — 21
+passed. **Days 6-7 are now genuinely verified**, not written-but-unproven, and
+the two-store ingestion path is confirmed against the real schema.
 
-**If you are resuming here, do this first:** push `develop` so CI runs, then
-read the `persistence` job. A green job is the real confirmation of Days 6-7;
-until then treat the database layer as written-but-unproven and expect the first
-run to surface something. The most likely candidates, in order: `alembic
-downgrade base` against a database with no `alembic_version` table (used by the
-`postgres_engine` fixture and by the CI "Migrations are reversible" step), the
-`TRUNCATE ... RESTART IDENTITY CASCADE` in `clean_tables`, and the
-`compare_metadata` drift assertion in `TestMigrationMatchesModels`, which is
-strict and may flag cosmetic differences the hand-written migration introduced.
+The first run failed, as this section predicted it would. Two real defects, both
+invisible without a live database, both now fixed:
 
-The 8 reranking integration tests are also unrun locally — they download ~2GB of
+1. **The fixture's Alembic URL was ignored.** `alembic/env.py` takes its URL
+   from `DATABASE_URL` and overwrites `sqlalchemy.url` unconditionally — that is
+   what guarantees migrations and the app cannot target different databases. The
+   `postgres_engine` fixture set that same option and assumed it stuck, so its
+   `upgrade`/`downgrade` ran against the `DatabaseSettings` default
+   (`research_rag`) instead of `TEST_DATABASE_URL`. All 20 tests errored with
+   `database "research_rag" does not exist`. CI's two migration *steps* passed
+   throughout because they set `DATABASE_URL` explicitly, which is exactly why
+   the mismatch stayed hidden — and the documented local procedure below would
+   have failed identically. The fixture now sets the variable, scoped to the two
+   Alembic calls.
+2. **The drift check flagged a false positive** — the third candidate this
+   section named. `Chunk.section` is an `Enum(native_enum=False,
+   create_constraint=True)`, so SQLAlchemy attaches its CHECK behind a
+   `_create_rule`, evaluated only while emitting DDL. Alembic 1.19's new
+   check-constraint autogenerate plugin skips rule-guarded constraints when
+   reading metadata but still reflects them from the database, so
+   `ck_chunk_section` — declared identically in the models *and* the migration —
+   read as a constraint to drop. That one class of false positive is now
+   filtered, with the exempt names derived from the metadata and a test pinning
+   the exemption to exactly `ck_chunk_section` so it cannot widen unnoticed.
+
+Neither was a schema defect: the migration applies, reverses, and matches the
+models. Worth not re-litigating — the guarantee in `env.py` is deliberate, and
+programmatic callers must set `DATABASE_URL` rather than the config option.
+
+The 8 reranking integration tests remain unrun anywhere — they download ~2GB of
 weights, and like the embedding ones they are excluded from CI by design. Run
 them deliberately (`uv run pytest -m integration`) before trusting any claim
 about ranking *quality*; the unit suite proves the wiring, not the model.
@@ -118,7 +137,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 385 tests passing (37 integration tests deselected), 69 files
+commit: 385 tests passing (38 integration tests deselected), 69 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -137,7 +156,7 @@ uv run alembic upgrade head
 uv run pytest -m postgres
 ```
 
-`-m postgres` selects the 20 tests that need a database and leaves out the 9
+`-m postgres` selects the 21 tests that need a database and leaves out the 17
 that download model weights. Both sets are also marked `integration`, so neither
 runs by default.
 
@@ -185,9 +204,10 @@ runs by default.
   so ingestion logic is unit-testable without a database. `core/ingestion.py`
   wires the whole Week 1 stack together. Chunk rows use the *deterministic*
   chunk id as their primary key, so Postgres and Chroma reconcile by key with no
-  mapping table. 13 unit tests + 20 `postgres`-marked integration tests (never
-  yet executed — see "Current position"), plus a second CI job running them
-  against a PostgreSQL 16 service container.
+  mapping table. 13 unit tests + 21 `postgres`-marked integration tests, plus a
+  second CI job running them against a PostgreSQL 16 service container —
+  **green as of Day 10**, having surfaced two test-harness defects but no schema
+  defect (see "Current position").
 
 - **Days 8-9** — `core/retrieval/`: `Retriever` ABC, `DenseRetriever`
   (registered `dense`, wraps the vector store), `BM25Retriever` (`bm25`, on
