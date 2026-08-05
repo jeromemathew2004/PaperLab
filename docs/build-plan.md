@@ -37,12 +37,18 @@ until someone consciously adds it.
 ```bash
 git checkout main
 git checkout develop -- \
-  core/ api/ frontend/ tests/ configs/ docker/ \
-  pyproject.toml uv.lock requirements.txt requirements-dev.txt \
+  core/ api/ frontend/ tests/ configs/ docker/ alembic/ \
+  pyproject.toml uv.lock requirements.txt requirements-dev.txt alembic.ini \
   .python-version .gitignore .gitattributes .github/
 git status              # confirm nothing from the exclusion list is staged
 git commit -m "Release v1"
 ```
+
+`alembic/` and `alembic.ini` travel together and neither is optional: PostgreSQL
+is required, the schema is created by migrations rather than `create_all`, and
+the Alembic CLI reads `script_location` from the ini file at the repository
+root. Shipping the directory without the ini leaves `alembic upgrade head`
+broken, which is the same defect one step removed.
 
 `README.md` and `LICENSE` are deliberately absent from that list: `main` owns its
 own README (a landing page, not the development one), so copying `develop`'s over
