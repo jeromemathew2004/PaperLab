@@ -171,8 +171,10 @@ excluded from the default run.
 ## Roadmap
 
 - [x] Architecture, design docs, and ADRs
-- [ ] Core engine — ingestion, chunking, embeddings, vector store
-- [ ] Retrieval (dense / BM25 / hybrid), reranking, cited generation
+- [x] Core engine — ingestion, chunking, embeddings, vector store
+- [x] Retrieval (dense / BM25 / hybrid) and cross-encoder reranking
+- [x] LLM providers — Ollama, plus any OpenAI-compatible endpoint
+- [ ] Cited generation, `linear` / `agentic` pipeline strategies, agent layer
 - [ ] REST API and async job queue
 - [ ] Benchmark dataset and evaluation harness
 - [ ] Experiment tracking and pipeline builder
