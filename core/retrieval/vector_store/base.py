@@ -131,11 +131,17 @@ class SearchResult:
 
     chunk: Chunk
     score: float
-    """Cosine similarity in ``[-1, 1]``, higher is better.
+    """Relevance, higher is better. **Only comparable within one producer.**
 
-    Backends report *distance*; implementations convert, so that every retriever
-    and the RRF fusion in ``core/retrieval/`` can sort descending without
-    knowing which store produced the number.
+    A vector store reports cosine similarity in ``[-1, 1]`` -- backends report
+    *distance*, and implementations convert, so everything downstream can sort
+    descending without knowing which store answered. A lexical retriever
+    (:class:`~core.retrieval.bm25.BM25Retriever`) puts an unbounded BM25 sum
+    here instead.
+
+    Both are "higher is better", which is all a single ranking needs. Fusing two
+    producers, however, cannot compare these numbers to each other -- which is
+    why :class:`~core.retrieval.hybrid.HybridRetriever` fuses on rank.
     """
 
 
