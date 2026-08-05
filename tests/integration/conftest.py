@@ -60,9 +60,17 @@ def postgres_engine() -> Iterator[Engine]:
 
     config = Config(os.path.join(_PROJECT_ROOT, "alembic.ini"))
     config.set_main_option("script_location", os.path.join(_PROJECT_ROOT, "alembic"))
-    config.set_main_option("sqlalchemy.url", url)
-    command.downgrade(config, "base")
-    command.upgrade(config, "head")
+
+    # `alembic/env.py` deliberately takes its URL from DATABASE_URL and
+    # overwrites whatever `sqlalchemy.url` holds, so that migrations can never
+    # run against a different database than the application. Setting the option
+    # here would therefore be silently ignored -- the environment variable is
+    # the only lever -- and is scoped to these two calls so the rest of the
+    # session cannot accidentally inherit a database-shaped environment.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DATABASE_URL", url)
+        command.downgrade(config, "base")
+        command.upgrade(config, "head")
 
     yield engine
     engine.dispose()

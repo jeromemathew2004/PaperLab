@@ -21,6 +21,11 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+# Unconditional, and deliberately so: this overrides any `sqlalchemy.url` from
+# alembic.ini *or* from a caller's `config.set_main_option`, which is what makes
+# "migrations cannot target a different database than the app" a guarantee
+# rather than a convention. Callers driving Alembic programmatically (the
+# integration-test fixture) must therefore set DATABASE_URL, not the option.
 config.set_main_option("sqlalchemy.url", DatabaseSettings().database_url)
 
 target_metadata = Base.metadata
