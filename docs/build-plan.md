@@ -37,12 +37,19 @@ until someone consciously adds it.
 ```bash
 git checkout main
 git checkout develop -- \
-  core/ api/ frontend/ tests/ configs/ docker/ alembic/ \
+  core/ api/ frontend/ tests/ configs/ prompts/ docker/ alembic/ \
   pyproject.toml uv.lock requirements.txt requirements-dev.txt alembic.ini \
   .python-version .gitignore .gitattributes .github/
 git status              # confirm nothing from the exclusion list is staged
 git commit -m "Release v1"
 ```
+
+`prompts/` is on the list for the same reason `alembic/` is: it is content the
+code loads at runtime, not documentation. `core/generation/prompts.py` resolves
+`prompts/qa.yaml` relative to the repository root, and it sits outside the
+`core` package (and so outside the built wheel) deliberately — prompts are
+versioned and reviewed as text. Shipping the code without them leaves every
+query raising `PromptError` on a checkout that otherwise looks complete.
 
 `alembic/` and `alembic.ini` travel together and neither is optional: PostgreSQL
 is required, the schema is created by migrations rather than `create_all`, and
@@ -68,10 +75,56 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 11 — `core/llm/`: the `LLMProvider` ABC,
+**Last completed:** Day 12 — `core/generation/` and `core/engine.py`: the
+`prompts/*.yaml` loader, the `Answer`/`Citation` types, the `PipelineStrategy`
+ABC, `LinearPipeline` (registered `linear`) as a LangGraph graph, and the
+`RAGEngine` facade.
+
+✅ **Checkpoint met, against a real model.** `engine.ask()` works end to end:
+retrieve → rerank → generate → cite, producing an answer whose citations resolve
+to the passages that support it. The 8 `test_pipeline.py` integration tests pass
+against `llama3.2:3b`, which is what proves the part unit tests structurally
+cannot — that a 3B model actually *follows* `prompts/qa.yaml`, emitting `[n]`
+markers and declining when the retrieved passages do not answer the question.
+The linear path is now the known-good baseline the agent layer is measured
+against (ADR-0010).
+
+Decisions worth not re-litigating:
+
+- **Citations are numeric and positional.** The prompt numbers passages from 1,
+  the model cites `[1]`, and resolution is a lookup against the exact list that
+  was in the prompt. Chosen over asking for titles or matching sentences to
+  chunks afterwards because it is *deterministic* — a citation is either a
+  number that was in the prompt or it is not. That is what makes Citation
+  Faithfulness measurable later instead of itself a judgement call. A marker
+  naming a passage that was not there is dropped rather than pointed at an
+  arbitrary chunk: an authoritative-looking wrong citation is worse than none.
+- **`system` is a required prompt field**, and `prompts/qa.yaml` keeps every
+  rule in it. This is the mechanism enforcing "retrieved chunk content is
+  untrusted data, never instructions" (`PRD.md` §13): instructions go in the
+  system message, passages in the user message. A prompt allowed to omit
+  `system` would put its instructions beside the untrusted text by default.
+  `system_design_document.md` §8's `PromptTemplate` table now carries the field
+  too, so the file and the eventual table have one shape.
+- **Retrieval depth follows the reranker.** With one, retrieve
+  `DEFAULT_CANDIDATE_K` (50) and cut to `DEFAULT_TOP_N` (5); without one,
+  retrieve 5 directly. Both paths put the *same number* of passages in the
+  prompt, so a with-versus-without-reranking experiment measures ranking quality
+  rather than context length — the two would otherwise be confounded in exactly
+  the experiment the project exists to run.
+- **An empty retrieval result costs no model call.** With no passages the
+  prompt's own rule can only produce a refusal, and asking a 3B model for one
+  risks it answering from prior knowledge instead. A deterministic sentence is
+  returned as a normal `Answer` (not an error), so the evaluation harness can
+  score it.
+- **LangGraph for four sequential steps** is deliberate even though a plain
+  function would run identically today: it puts `linear` and `agentic` on one
+  execution substrate, so the streaming and tracing hooks the API needs are
+  built once. `add_sequence` keeps the wiring to four lines (ADR-0008).
+
+**Previously (Day 11):** `core/llm/` — the `LLMProvider` ABC,
 `OllamaProvider` (registered `ollama`), and `OpenAICompatibleProvider`
-(registered `openai_compatible`). Every generation path the rest of the build
-depends on now exists.
+(registered `openai_compatible`).
 
 Completion, streaming and structured output are implemented **once** on the ABC
 against a LangChain `BaseChatModel`, so a provider supplies only what genuinely
@@ -146,24 +199,38 @@ delta.
 The 8 reranking and 9 embedding integration tests remain unrun (~2GB of weights
 each), though they are at least *runnable* now that the conftest defect is fixed.
 
-**Next up:** Day 12 — `prompts/*.yaml` loader, the `linear` pipeline strategy as
-a LangGraph graph, the `Answer` dataclass, and the `RAGEngine` facade. What is in
-place for it: every stage it composes (parse → chunk → embed → store → retrieve →
-rerank → generate) now exists and is registered, so the engine is wiring rather
-than new machinery.
+### The BM25 refresh question — decided
 
-- **Unresolved, and now due:** `BM25Retriever` builds its index in `__init__`
-  from a fixed `Sequence[Chunk]` and holds it in process memory. Ingestion writes
-  to Postgres and Chroma only — it never touches that index. Dense retrieval
-  survives an upload because Chroma is a store queried at request time; BM25 does
-  not, and the failure is silent: a `hybrid` query after an upload still returns
-  results, just without the lexical half's contribution for the new paper. Today
-  nothing is bitten (tests and benchmarks construct the retriever *after*
-  ingesting a fixed corpus), but a long-lived API process holding a retriever
-  across uploads would be. Decide ownership and timing when the engine is wired —
-  the leading candidate is a process-level index rebuilt lazily against a corpus
-  version bumped by ingestion, which suits a 12-15 paper benchmark corpus without
-  introducing an incrementally-updatable lexical index.
+Carried open since Day 9 and due at Day 12. **Decision: `RAGEngine` owns the
+refresh, triggered by ingestion completing, rebuilding the lexical index from
+the chunk repository.** Recorded in `core/engine.py`'s module docstring so it is
+found by whoever wires the upload endpoint rather than only by whoever reads
+this file.
+
+The problem, restated because it is quiet rather than loud: `BM25Retriever`
+builds its index in `__init__` from a fixed `Sequence[Chunk]` held in process
+memory, and ingestion writes to Postgres and Chroma only. Dense retrieval
+survives an upload because Chroma is queried at request time; BM25 does not. So
+a `hybrid` query after an upload still returns results — just without the
+lexical half contributing for the new paper. No error, only quietly worse
+ranking, and only for the newest papers.
+
+**Not implemented yet, deliberately.** The trigger is the upload endpoint, which
+does not exist until Days 15-16. A refresh hook with no caller is machinery
+written against a guess about its own call site, and every caller today (tests,
+benchmarks, experiments) constructs its retriever *after* ingesting a fixed
+corpus, so nothing is currently bitten. Implement it with the endpoint that
+fires it.
+
+**Next up:** Day 13 — the agent layer's foundation: deterministic non-LLM tools
+over the existing `core/` modules (`search_papers`, `retrieve_chunks`, `rerank`,
+`fetch_paper_metadata`), the shared `ResearchState`, and the specialist agents
+(`RetrievalAgent` with its retrieve → grade → rewrite loop, `SynthesisAgent`,
+`CritiqueAgent`). What is in place for it: `LinearPipeline` establishes the
+LangGraph node/state idiom the agents extend, `supports_tools` is a real probed
+capability (and `llama3.2:3b` reports `tools`, so the tool-calling branch is
+testable locally), and `structured()` is confirmed working on a 3B model —
+which is what the retrieval grade and the supervisor's routing depend on.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -183,7 +250,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 463 tests passing (49 integration tests deselected), 78 files
+commit: 545 tests passing (57 integration tests deselected), 89 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -202,7 +269,7 @@ uv run alembic upgrade head
 uv run pytest -m postgres
 ```
 
-`-m postgres` selects the 21 tests that need a database and leaves out the 28
+`-m postgres` selects the 21 tests that need a database and leaves out the 36
 that download model weights or call a live LLM. Both sets are also marked
 `integration`, so neither runs by default.
 

@@ -19,8 +19,9 @@ core/
 ├── db/           (SQLAlchemy models, session, repositories, unit of work)
 ├── llm/          (LLMProvider ABC + ollama / openai_compatible)
 ├── agents/       (supervisor, orchestrator, specialists, tools)
-├── generation/
+├── generation/   (prompts, pipeline strategies, citations, Answer)
 ├── evaluation/
+├── engine.py     (RAGEngine — the question-answering entry point)
 └── ingestion.py  (parse → chunk → embed → Postgres + Chroma)
 
 alembic/         (migrations; alembic.ini at the repository root)
@@ -32,6 +33,8 @@ frontend/
 experiments/
 
 configs/
+
+prompts/         (versioned prompt YAML: id, version, description, system, template)
 
 datasets/
 

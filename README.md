@@ -174,7 +174,8 @@ excluded from the default run.
 - [x] Core engine — ingestion, chunking, embeddings, vector store
 - [x] Retrieval (dense / BM25 / hybrid) and cross-encoder reranking
 - [x] LLM providers — Ollama, plus any OpenAI-compatible endpoint
-- [ ] Cited generation, `linear` / `agentic` pipeline strategies, agent layer
+- [x] Cited generation and the `linear` pipeline strategy (`RAGEngine.ask()`)
+- [ ] Agent layer and the `agentic` pipeline strategy
 - [ ] REST API and async job queue
 - [ ] Benchmark dataset and evaluation harness
 - [ ] Experiment tracking and pipeline builder

@@ -873,7 +873,12 @@ PromptTemplate
 - name
 - version
 - description
+- system
 - template
+
+Mirrors the `prompts/*.yaml` schema that `core/generation/prompts.py` already validates, so a prompt can move from file to database without changing shape.
+
+`system` and `template` are separate columns rather than one blob, and that split is a security control rather than formatting. Everything the model is instructed to *do* lives in `system`; retrieved chunk text is interpolated only into `template` and is delivered as a separate user message. That is the mechanism enforcing "retrieved chunk content is untrusted data, never instructions" (§14) — merging the two columns would put untrusted text in the instruction slot by default. `system` is therefore required, not nullable.
 
 Every `Experiment` records which prompt id/version was used (once this table exists in Phase 4) — required for reproducibility, since prompt changes affect generated responses and evaluation metrics just as much as pipeline config does.
 
@@ -905,8 +910,9 @@ core/
 ├── db/           (SQLAlchemy models, session, repositories, unit of work)
 ├── llm/          (LLMProvider ABC + ollama / openai_compatible)
 ├── agents/       (supervisor, orchestrator, specialists, tools)
-├── generation/
+├── generation/   (prompts, pipeline strategies, citations, Answer)
 ├── evaluation/
+├── engine.py     (RAGEngine — the question-answering entry point)
 └── ingestion.py  (parse → chunk → embed → Postgres + Chroma)
 
 alembic/         (migrations; alembic.ini at the repository root)
@@ -918,6 +924,8 @@ frontend/
 experiments/
 
 configs/
+
+prompts/         (versioned prompt YAML: id, version, description, system, template)
 
 datasets/
 
