@@ -28,6 +28,7 @@ Category = Literal[
     "retrieval",
     "reranking",
     "llm",
+    "pipeline",
 ]
 """Component categories. Adding a category here is a deliberate architectural act:
 it means a new interface (ABC) exists that has more than one implementation."""

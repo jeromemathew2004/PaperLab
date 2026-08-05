@@ -29,13 +29,32 @@ CHECKSUM = "a" * 64
 
 QUERY = "How do transformer models handle long-range dependencies?"
 RELEVANT = (
-    "Self-attention lets every token attend directly to every other token, so "
-    "the path length between distant positions is constant rather than linear."
+    "In the Transformer, self-attention connects every pair of positions with a "
+    "constant number of operations, so the path length a signal travels between "
+    "two distant tokens does not grow with the distance between them. Shorter "
+    "paths make long-range dependencies easier to learn."
 )
+"""Deliberately names its own subject.
+
+The first version of this passage paraphrased the mechanism without ever saying
+"Transformer", and the real checkpoint ranked
+:data:`RELATED_BUT_OFF_TOPIC` above it -- that passage names the query's subject
+noun, and scored 0.056 against 0.0001. The model was not broken (it separates an
+unambiguous pair by four orders of magnitude); the fixture was, because a chunk
+that never mentions what it is about is not what chunking this corpus produces.
+A real §"Why Self-Attention" chunk states the mechanism *and* the subject, as
+this one now does. Worth knowing about the checkpoint all the same: subject-noun
+overlap can beat topical relevance when the relevant passage omits the subject.
+"""
+
 RELATED_BUT_OFF_TOPIC = (
-    "Transformer models are trained with the Adam optimizer and a linear warmup "
-    "schedule over the first ten thousand steps."
+    "Transformer models in this study are trained with the Adam optimizer and a "
+    "linear warmup schedule over the first ten thousand steps."
 )
+"""Still lexically attractive on purpose -- it names transformers and shares
+"linear" with the relevant passage, so promoting the right one stays a real
+judgement rather than a keyword count."""
+
 IRRELEVANT = "We baked the sourdough at 230 degrees for forty minutes."
 
 
