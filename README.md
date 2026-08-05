@@ -68,7 +68,19 @@ flowchart TD
     PARSE --> VDB[(ChromaDB)]
     PARSE --> PG[(PostgreSQL)]
 
-    RAG --> RET[retrieve] --> RR[rerank] --> GEN[generate] --> CITE[cite]
+    RAG --> LIN[linear pipeline]
+    RAG --> AG[agentic pipeline]
+
+    LIN --> RET[retrieve] --> RR[rerank] --> GEN[generate] --> CITE[cite]
+
+    AG --> SUP[supervisor: route intent]
+    SUP --> ORCH[research orchestrator]
+    ORCH --> RA[RetrievalAgent<br/>retrieve → grade → rewrite]
+    ORCH --> SY[SynthesisAgent]
+    ORCH --> CR[CritiqueAgent]
+    RA -.-> VDB
+    CR --> CITE
+
     RET -.-> VDB
     CITE -.-> PG
 
@@ -76,28 +88,45 @@ flowchart TD
     EVAL --> PG
 ```
 
-The query pipeline is an explicit LangGraph graph, so each step is swappable and
+Both query strategies are explicit LangGraph graphs, so each step is swappable and
 inspectable. The `Answer` object carries not just the text and citations but the
 retrieved chunks, the reranked chunks, and the final prompt — which is what makes
-faithfulness scoring possible at all.
+faithfulness scoring possible at all; agentic runs additionally persist a full
+agent trace.
+
+Keeping `linear` alongside `agentic` is deliberate: it means "does a multi-agent
+pipeline actually beat a deterministic one?" is a **measured result** from the same
+evaluation harness, not an assumption.
 
 **Stack:** Python · FastAPI · LangGraph · ChromaDB · PostgreSQL · Redis + RQ ·
-sentence-transformers · Ollama · Next.js / TypeScript / Tailwind
+sentence-transformers · Ollama / any OpenAI-compatible endpoint ·
+Next.js / TypeScript / Tailwind
 
 ## Design constraints
 
-- **Zero metered inference cost.** Ollama is the only LLM provider in v1
-  (`llama3.2:3b` default, `qwen3:1.7b` for comparison); embeddings and reranking are
-  local sentence-transformers models. Cloud providers stay interface-compatible and
-  return as an opt-in later. → [ADR-0002](docs/adr/0002-ollama-only-llm.md)
+- **Runs anywhere, costs nothing by default.** The LLM layer targets the OpenAI
+  Chat Completions *wire protocol* rather than any vendor, so one provider class
+  covers OpenAI, OpenRouter, vLLM, LM Studio, LocalAI, Together AI, Groq, Fireworks,
+  DeepInfra, or a self-hosted server — switching is a `base_url` change, never an
+  application code change. Ollama is the default (`llama3.2:3b`), so a fresh
+  checkout runs fully locally with no API key and no metered cost; embeddings and
+  reranking are local sentence-transformers models either way.
+  → [ADR-0009](docs/adr/0009-provider-agnostic-inference.md)
 - **Commercial-use-safe licensing.** The reranker was swapped from Jina's
   (CC-BY-NC-4.0, non-commercial only) to `BAAI/bge-reranker-v2-m3` (Apache-2.0).
   → [ADR-0004](docs/adr/0004-reranker-license-swap.md)
 - **Reduce implementation breadth, not product capabilities.** Every major feature
   ships in v1; each swappable component ships one or two implementations behind a
   clean interface. → [ADR-0006](docs/adr/0006-reduced-implementation-breadth.md)
-- **Third-party frameworks stay at arm's length.** LangChain is used for the Chroma
-  adapter and nothing else. → [ADR-0003](docs/adr/0003-langchain-scope.md)
+- **Library-first over custom code.** Established libraries (LangChain, LangGraph,
+  Chroma, Pydantic, `pypdf`) are preferred wherever they fit; custom implementations
+  need a concrete, documented reason. Shorter, familiar code beats bespoke code doing
+  the same job. → [ADR-0008](docs/adr/0008-library-first-implementation.md)
+- **Multi-agent, but measured.** The query layer is a supervisor → research
+  orchestrator → specialist-agent system on LangGraph. The deterministic `linear`
+  pipeline is kept as a co-equal selectable strategy specifically so the evaluation
+  harness can prove whether the agents help.
+  → [ADR-0010](docs/adr/0010-multi-agent-architecture.md)
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
   chunk content treated as untrusted data in prompts — never as instructions.

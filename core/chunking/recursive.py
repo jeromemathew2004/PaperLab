@@ -6,16 +6,22 @@ then sentences, then words, and only fall back to cutting mid-word when a single
 word somehow exceeds the chunk size. A chunk therefore ends at a paragraph break
 whenever one is available, and mid-sentence only as a last resort.
 
-This is the same principle as LangChain's ``RecursiveCharacterTextSplitter``,
-implemented directly here for two reasons: LangChain's use in this project is
-scoped to the Chroma adapter (``docs/adr/0003-langchain-scope.md``), and the
-splitter returns strings, which would lose the character offsets that
-:mod:`core.chunking.chunker` needs to attribute a chunk to a page.
+The split itself is delegated to LangChain's ``RecursiveCharacterTextSplitter``
+(``langchain-text-splitters``) rather than reimplemented -- library-first over
+custom logic is the default per ``docs/adr/0008-library-first-implementation.md``,
+which supersedes the narrower LangChain scope in ADR-0003. What stays
+project-specific is recovering each chunk's character offset via
+``add_start_index``, since :mod:`core.chunking.chunker` needs offsets, not just
+strings, to attribute a chunk to a page -- and verifying that offset always
+recovers the chunk verbatim from the source text, which citation and
+faithfulness checking depend on.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+
+from langchain_text_splitters import RecursiveCharacterTextSplitter as _LangChainSplitter
 
 from core.chunking.chunker import (
     DEFAULT_CHUNK_OVERLAP,
@@ -78,57 +84,25 @@ class RecursiveChunker(SpanChunker):
         if any(not separator for separator in separators):
             raise ValueError("Separators must be non-empty strings.")
         self.separators = tuple(separators)
+        self._splitter = _LangChainSplitter(
+            # "" is LangChain's signal to fall back to character-level splitting
+            # once every real separator has been tried and a piece still exceeds
+            # chunk_size -- the "cut mid-word as a last resort" rule.
+            separators=[*self.separators, ""],
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            # "end": the separator stays attached to the piece it terminates
+            # (LangChain's default instead attaches it to the *next* piece),
+            # matching DEFAULT_SEPARATORS' contract that a chunk broken at ". "
+            # keeps its full stop.
+            keep_separator="end",
+            add_start_index=True,
+        )
 
     def split(self, text: str) -> list[Span]:
         """Break ``text`` at the best available separators, then pack to size."""
-        return self.pack(self._atomize(text, 0, len(text), self.separators))
-
-    def _atomize(self, text: str, start: int, end: int, separators: Sequence[str]) -> list[Span]:
-        """Split ``text[start:end]``, descending through ``separators`` as needed.
-
-        Returns the smallest pieces this strategy is willing to keep intact:
-        each is no longer than :attr:`chunk_size`, and each ends at the most
-        preferred separator that was able to divide its parent.
-        """
-        if not text[start:end].strip():
-            return []
-        if end - start <= self.chunk_size:
-            return [(start, end)]
-        for position, separator in enumerate(separators):
-            pieces = _split_on(text, start, end, separator)
-            if len(pieces) > 1:
-                remaining = separators[position + 1 :]
-                return [
-                    span
-                    for piece in pieces
-                    for span in self._atomize(text, piece[0], piece[1], remaining)
-                ]
-        return _fixed_windows(start, end, self.chunk_size)
-
-
-def _split_on(text: str, start: int, end: int, separator: str) -> list[Span]:
-    """Return the spans between occurrences of ``separator``, *including* it.
-
-    The separator stays attached to the piece it terminates, so a piece broken at
-    ``". "`` keeps its full stop. Dropping it would silently rewrite the source
-    text, and chunk text has to be verbatim for citation and faithfulness
-    checking to mean anything. Trailing whitespace is trimmed off the chunk
-    later, once packing has decided where the chunk actually ends.
-    """
-    spans: list[Span] = []
-    cursor = start
-    while cursor < end:
-        hit = text.find(separator, cursor, end)
-        if hit == -1:
-            break
-        stop = hit + len(separator)
-        spans.append((cursor, stop))
-        cursor = stop
-    if cursor < end:
-        spans.append((cursor, end))
-    return spans
-
-
-def _fixed_windows(start: int, end: int, size: int) -> list[Span]:
-    """Cut ``[start, end)`` into consecutive windows of at most ``size``."""
-    return [(cursor, min(cursor + size, end)) for cursor in range(start, end, size)]
+        spans: list[Span] = []
+        for doc in self._splitter.create_documents([text]):
+            start = doc.metadata["start_index"]
+            spans.append((start, start + len(doc.page_content)))
+        return spans

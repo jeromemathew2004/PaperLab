@@ -16,6 +16,8 @@ core/
 ├── embeddings/
 ├── retrieval/
 ├── reranking/
+├── llm/          (LLMProvider ABC + ollama / openai_compatible)
+├── agents/       (supervisor, orchestrator, specialists, tools)
 ├── generation/
 └── evaluation/
 
@@ -177,16 +179,43 @@ Create the reranker interface and integrate one real reranker model (`BAAI/bge-r
 
 ---
 
+### LLM Providers
+
+Build `core/llm/` before generation — both the generation module and the agent layer depend on it. See `docs/adr/0009-provider-agnostic-inference.md`:
+
+- `LLMProvider` ABC — completion, streaming, Pydantic-validated structured output, and a `supports_tools` capability flag
+- `OllamaProvider` — the default. Local, no API key, zero metered cost. Startup validation: Ollama installed, running, model present, actionable error, never auto-download
+- `OpenAICompatibleProvider` — written against the OpenAI Chat Completions wire protocol, so one class covers OpenAI, OpenRouter, vLLM, LM Studio, LocalAI, Together AI, Groq, Fireworks AI, DeepInfra, and any self-hosted OpenAI-compatible endpoint via `base_url` + `api_key` + `model`
+- Both wrap LangChain chat models (`ChatOllama` / `ChatOpenAI`) per ADR-0008, yielding a `BaseChatModel` — the type LangGraph's agent constructors consume
+- Registered via `core/registry.py` so `provider: ollama` / `provider: openai_compatible` resolve from YAML
+- API keys from environment variables only, never committed config
+
+---
+
 ### Generation
 
-Implement, using Ollama only (models `llama3.2:3b` default, `qwen3:1.7b` comparison — no cloud LLM in v1, see `PRD.md` §5a):
+Implement:
 
-- Question answering, via a LangGraph pipeline (retrieve → rerank → generate → cite)
+- Question answering via the `linear` pipeline strategy (retrieve → rerank → generate → cite), as a LangGraph graph
 - Citation generation
 - Literature review generation (multi-paper synthesis: summaries, common findings, contradicting findings, methodology comparison, citations)
 - Paper comparison (similarities, differences, methodology/results comparison, strengths/limitations, citation-backed)
 - Versioned prompt templates (`prompts/*.yaml`, each with id/version/description/template) loaded by the generation module rather than hardcoded strings — required for the reproducibility guarantees in §8 Evaluation Reproducibility
 - The `Answer` object returned by the engine carries `text`, `citations`, `retrieved_chunks`, `reranked_chunks`, and the exact `final_prompt` sent to the LLM — this is what makes the Phase 2 Faithfulness/Answer-Relevance metrics computable at all, not an optional extra
+
+---
+
+### Agent Layer
+
+Implement the `agentic` pipeline strategy on LangGraph, in `core/agents/` — see `docs/adr/0010-multi-agent-architecture.md`. Build this *after* the linear pipeline works end to end, so there is a known-good baseline to compare against:
+
+- **Supervisor** — intent routing to QA / literature review / comparison. Structured output over a fixed enum, no tools. Bypassed when the API route already declares intent
+- **Research Orchestrator** — task decomposition, the shared `ResearchState`, parallel fan-out across papers/themes, per-run budget enforcement (max turns / tool calls / wall-clock), partial-failure handling, result aggregation, agent-trace emission
+- **Specialist agents** — `RetrievalAgent` (retrieve → grade → rewrite loop), `SynthesisAgent` (chunks → cited prose), `CritiqueAgent` (claim ↔ chunk verification)
+- **Tools** — deterministic, non-LLM wrappers over existing `core/` modules: `search_papers`, `retrieve_chunks`, `rerank`, `fetch_paper_metadata`
+- Both `linear` and `agentic` registered as selectable pipeline strategies, so Phase 2/3 can measure them against each other
+- Reproducibility: temperature 0 throughout, cache key extended with `(agent id, turn index)`, full agent trace persisted on the `Answer`/`Job` record, budget caps bounding cost and variance
+- `supports_tools`-aware fallback: constrained structured-output routing when the configured backend doesn't do tool calling
 
 ---
 
@@ -683,10 +712,11 @@ Dense, BM25, and Hybrid retrieval are MVP (see Phase 1) — the items below are 
 
 ## Advanced AI Features
 
-- Agentic RAG
 - GraphRAG
 - Context Compression
-- Reflection
+- Additional agent roles beyond the v1 set (planning agent that proposes its own experiment configs, methodology-extraction specialist)
+
+Agentic RAG and Reflection both moved into v1 — the multi-agent architecture (Phase 1) ships the supervisor/orchestrator/specialist topology, and the `CritiqueAgent` is the reflection step. See `docs/adr/0010-multi-agent-architecture.md`.
 
 ---
 
@@ -738,7 +768,7 @@ Note: authentication, rate limiting, and CI/CD are no longer "future" — they a
 
 Lower priority, tracked but not blocking MVP:
 
-- Cost-per-query ($) dashboard metric — moot while v1 is Ollama-only; relevant again once Cloud Deployment reintroduces a paid provider
+- Cost-per-query ($) dashboard metric — zero on the default local provider, so not blocking; genuinely useful once a metered OpenAI-compatible endpoint is configured (ADR-0009), particularly for multi-call agentic runs
 - Structured request-level logging with correlation/request IDs across API log lines
 - Pre-commit hooks, dependency lockfile *governance process* (the lockfile itself, `uv.lock`, is already committed from day one), CHANGELOG
 - Load testing (k6/locust)

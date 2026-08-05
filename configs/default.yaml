@@ -7,4 +7,34 @@ chunking: recursive
 vector_database: chromadb
 retriever: hybrid
 reranker: bge-reranker-v2-m3
-llm: llama3.2:3b
+
+# Pipeline strategy: `linear` (retrieve → rerank → generate → cite) or
+# `agentic` (supervisor → orchestrator → specialists). Both ship in v1 and are
+# compared against each other by the evaluation harness — see ADR-0010.
+pipeline: linear
+
+# LLM provider — provider-agnostic, see ADR-0009. Ollama is the default so an
+# untouched checkout runs locally at zero metered cost with no API key.
+llm:
+  provider: ollama
+  model: llama3.2:3b
+  temperature: 0
+
+# To use any OpenAI-compatible endpoint instead, swap the block above for the
+# one below. No application code changes — only this file. Works with OpenAI,
+# OpenRouter, vLLM, LM Studio, LocalAI, Together AI, Groq, Fireworks AI,
+# DeepInfra, or any self-hosted OpenAI-compatible server.
+#
+# llm:
+#   provider: openai_compatible
+#   base_url: https://openrouter.ai/api/v1
+#   api_key: ${OPENROUTER_API_KEY}    # env var only — never commit a key
+#   model: meta-llama/llama-3.3-70b-instruct
+#   temperature: 0
+
+# Agent layer settings (used when `pipeline: agentic`). Budgets bound both cost
+# and run-to-run variance; a runaway loop becomes a bounded failure.
+agents:
+  max_turns: 8
+  max_tool_calls: 24
+  max_wall_clock_seconds: 180

@@ -12,13 +12,25 @@ dependencies = [
   # PyPDFLoader: that package is being sunset upstream, and the loader is a thin
   # wrapper over pypdf. See docs/adr/0003-langchain-scope.md.
   "pypdf>=5.0",
+  # Library-first (docs/adr/0008-library-first-implementation.md): the
+  # RecursiveChunker split decision is delegated here rather than hand-rolled.
+  "langchain-text-splitters>=1.1.2",
   "langchain-chroma>=0.2",
   "chromadb>=0.5",
   "sentence-transformers>=3.0",
   "torch>=2.2",
   "pysbd>=0.3",
   "bm25s>=0.2",
+  # Provider-agnostic LLM layer (docs/adr/0009-provider-agnostic-inference.md).
+  # ChatOllama is the local default; ChatOpenAI accepts an arbitrary base_url,
+  # which is what makes one class cover every OpenAI-compatible endpoint
+  # (OpenRouter, vLLM, LM Studio, LocalAI, Together, Groq, Fireworks, ...).
+  # Both yield a LangChain BaseChatModel — the type LangGraph agents consume.
+  "langchain-ollama>=1.1",
+  "langchain-openai>=1.4",
   "ollama>=0.4",
+  # Multi-agent orchestration (docs/adr/0010-multi-agent-architecture.md).
+  # langgraph-prebuilt supplies the agent/handoff constructors.
   "langgraph>=0.2",
   "python-dotenv>=1.0",
   "pyyaml>=6.0",

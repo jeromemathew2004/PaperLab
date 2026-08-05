@@ -6,12 +6,16 @@ that are identical for every character-based strategy:
 
 * walking a document's sections in reading order,
 * mapping a chunk back to the exact page it starts on,
-* merging small pieces into size-bounded chunks with overlap.
+* folding a runt trailing chunk into its predecessor.
 
 A concrete strategy therefore only has to answer one question -- *where does one
-section's text divide?* -- by implementing :meth:`SpanChunker.split`. That is the
-only thing recursive and fixed chunking actually disagree about, and it is the
-only thing a future semantic chunker would need to override.
+section's text divide, into chunks of at most what size?* -- by implementing
+:meth:`SpanChunker.split`. That is the only thing recursive and fixed chunking
+actually disagree about, and it is the only thing a future semantic chunker
+would need to override. Size-bounded packing with overlap is delegated to
+whichever splitting strategy needs it (LangChain's ``RecursiveCharacterTextSplitter``
+for :class:`~core.chunking.recursive.RecursiveChunker`) rather than duplicated
+here.
 
 Chunkers work in character offsets rather than on substrings so that a chunk's
 text is always a verbatim slice of the section it came from -- separators
@@ -24,7 +28,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from bisect import bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 
 from core.chunking.chunk import Chunk, make_chunk_id
 from core.parser.document import Document, Section, SectionKind
@@ -180,48 +184,6 @@ class SpanChunker(Chunker, ABC):
         if not text.strip():
             return []
         return self._absorb_short_tail(text, self.split(text))
-
-    def pack(self, atoms: Sequence[Span]) -> list[Span]:
-        """Greedily pack unbreakable pieces into chunks of at most ``chunk_size``.
-
-        A chunk runs from its first atom's start to its last atom's end, so any
-        separators between those atoms are preserved in the slice. Consecutive
-        chunks share up to ``chunk_overlap`` characters of trailing context.
-
-        Args:
-            atoms: Non-overlapping spans in ascending order, each no longer than
-                ``chunk_size`` -- the smallest pieces the strategy is willing to
-                keep intact.
-
-        Returns:
-            Chunk spans in ascending order.
-        """
-        chunks: list[Span] = []
-        current: list[Span] = []
-        for atom in atoms:
-            if current and atom[1] - current[0][0] > self.chunk_size:
-                chunks.append((current[0][0], current[-1][1]))
-                current = self._overlap_tail(current)
-            current.append(atom)
-        if current:
-            chunks.append((current[0][0], current[-1][1]))
-        return chunks
-
-    def _overlap_tail(self, spans: list[Span]) -> list[Span]:
-        """Return the atoms to repeat at the start of the next chunk.
-
-        The first atom is never repeated: keeping it would let the next chunk
-        start where the previous one did, and the merge loop would not advance.
-        """
-        if self.chunk_overlap <= 0 or len(spans) < 2:
-            return []
-        end = spans[-1][1]
-        kept: list[Span] = []
-        for span in reversed(spans[1:]):
-            if end - span[0] > self.chunk_overlap:
-                break
-            kept.insert(0, span)
-        return kept
 
     def _absorb_short_tail(self, text: str, spans: list[Span]) -> list[Span]:
         """Fold a runt final chunk into its predecessor.

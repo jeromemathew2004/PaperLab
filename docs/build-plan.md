@@ -61,32 +61,38 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 5 part 1 — embeddings (`core/embeddings/`).
+**Last completed:** Day 5 part 2 — the ChromaDB `VectorStore`
+(`core/retrieval/vector_store/`). Week 1 is code-complete except persistence.
 
-**Next up:** Day 5 part 2 — the ChromaDB `VectorStore`. Nothing is half-written;
-`core/retrieval/vector_store/` is still a docstring-only `__init__.py`, so this
-starts from a clean slate. What the design already commits you to:
+**Next up:** Days 6-7 — Postgres + Alembic, the `Paper`/`Chunk`/`IndexVersion`
+tables, and wiring ingestion to persist there alongside the vector store.
+Nothing is half-written. What the vector store already gives you:
 
-- A `VectorStore` ABC over insert / search / delete / reindex
-  (`system_design_document.md` §327-345), with `ChromaVectorStore` behind it via
-  `langchain-chroma` — the one sanctioned LangChain dependency (ADR-0003).
-- Collections namespaced `{embedding_model}::{version}`, taking
-  `embedding_model` from `Embedder.name` (`bge-small`, not the Hugging Face id)
-  and the width from `Embedder.dimension`, which is readable without loading
-  weights — that is why the property exists.
-- **Known wrinkle to resolve first:** Chroma collection names are restricted to
-  `[a-zA-Z0-9][a-zA-Z0-9._-]{1,61}[a-zA-Z0-9]`, so `bge-small::v1` is *not* a
-  legal name — the colons are rejected. Decide deliberately whether to keep
-  `::` as the logical namespace and sanitize on the way into Chroma (recording
-  the logical name in collection metadata), or to change the separator in the
-  design doc. Whichever way it goes, record it, because §345 currently states
-  the `::` form as the contract.
-- Chunk provenance (`document_checksum`, `page_number`, `section`,
-  `section_title`) rides along as Chroma metadata so a retrieved vector can be
-  turned back into a citation without a Postgres round-trip.
+- `store.add(chunks)` embeds and upserts; chunk ids are deterministic, so the
+  Postgres write and the Chroma write can be reconciled by id without a
+  separate mapping table.
+- `SearchResult.chunk` round-trips every citation field (`document_checksum`,
+  `index`, `page_number`, `section`, `section_title`) out of Chroma metadata, so
+  the Postgres `Chunk` row is the durable record — not the only way to cite.
+- `store.collection_name` is the logical `{embedding_model}::{version}` string
+  that the `IndexVersion` row should store.
 
-Day 5's embedder half is done and green; the checkpoint at the end of Days 6-7
-(a PDF ingesting end to end) is still the next real milestone.
+**Resolved wrinkle (the one this section previously flagged):** Chroma rejects
+`::` in collection names. Decision: keep `::` as the logical namespace and
+sanitize on the way into Chroma (`bge-small::v1` → `bge-small__v1`), recording
+the logical name in collection metadata. Written up in
+`system_design_document.md` §5 Vector Store, so §5 still states `::` as the
+contract and now also explains the physical mapping. Note the real constraint is
+3-512 characters, not the 3-63 this section originally claimed.
+
+**Gotcha worth knowing before Days 6-7:** Chroma's *in-memory* backend is
+process-global — two clients built with default settings share one database, so
+in-memory stores are not isolated from each other. Pass distinct
+`persist_directory` values when isolation matters; the test suite gives each
+test its own `tmp_path`.
+
+The checkpoint at the end of Days 6-7 (a PDF ingesting end to end) is the next
+real milestone.
 
 ### How to verify the checkout is healthy before resuming
 
@@ -98,7 +104,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is also exactly what CI runs. As of the last commit:
-222 tests passing (9 integration tests deselected), 43 files type-checked, no
+280 tests passing (9 integration tests deselected), 48 files type-checked, no
 lint findings.
 
 ### Done
@@ -111,9 +117,15 @@ lint findings.
   corrupted, encrypted, scanned/image-only), SHA-256 checksum dedup, metadata
   extraction, section parsing. 113 tests.
 - **Day 4** — `core/chunking/`: `Chunk` model with deterministic ids, `Chunker`
-  ABC, `SpanChunker` base (section isolation, overlap packing, exact page
-  attribution), `RecursiveChunker` (registered `recursive`, the v1 default) and
-  `FixedChunker` (registered `fixed`, the comparison baseline). 59 tests.
+  ABC, `SpanChunker` base (section isolation, exact page attribution),
+  `RecursiveChunker` (registered `recursive`, the v1 default) and `FixedChunker`
+  (registered `fixed`, the comparison baseline). 59 tests. Reworked 2026-08-05
+  (ADR-0008): `RecursiveChunker` delegates the split decision to
+  `langchain-text-splitters`' `RecursiveCharacterTextSplitter` instead of a
+  hand-rolled recursive-descent splitter, recovering character offsets via
+  `add_start_index` for page attribution — cut ~90 lines
+  (`_atomize`/`_split_on`/`_fixed_windows` in `recursive.py`, `pack`/
+  `_overlap_tail` in `chunker.py`) with all 59 tests unchanged.
 - **Day 5 (part 1)** — `core/embeddings/`: `Embedder` ABC with separate
   `embed_query` / `embed_passages` (both MVP models are asymmetric),
   `EmbeddingModelSpec` holding everything that differs per checkpoint, and
@@ -121,12 +133,22 @@ lint findings.
   declared-vs-actual dimension check, and forced L2 normalization.
   `BgeSmallEmbedder` (registered `bge-small`, the v1 default) and
   `E5BaseEmbedder` (registered `e5-base`). 38 unit tests + 9 integration.
+- **Day 5 (part 2)** — `core/retrieval/vector_store/`: `VectorStore` ABC over
+  add / search / delete / count / drop, and `ChromaVectorStore` (registered
+  `chromadb`) on `langchain-chroma`. The store owns its `Embedder`, which is what
+  makes "never mix vectors across models" structural rather than a convention.
+  Logical `{model}::{version}` names sanitized into Chroma's charset; cosine
+  space; distances converted to similarities; chunk provenance round-trips out of
+  metadata so a hit is citable without touching Postgres. Typed
+  `document_checksums` / `sections` filters instead of a passthrough `where`
+  dict. 58 unit tests, plus a reusable `KeywordEmbedder` test fake that the
+  Days 8-9 retrievers will share.
 
 ### Not yet started
 
-Everything from Day 5 part 2 onward. No vector store, retriever, reranker, LLM
-provider, API, frontend, or evaluation code exists yet — those directories are
-scaffolded with docstring-only `__init__.py` files.
+Everything from Days 6-7 onward. No Postgres persistence, retriever, reranker,
+LLM provider, agent layer, API, frontend, or evaluation code exists yet — those
+directories are scaffolded with docstring-only `__init__.py` files.
 
 ---
 
@@ -139,12 +161,14 @@ scaffolded with docstring-only `__init__.py` files.
 | Build backend | `hatchling` |
 | PDF loading | `pypdf` directly, behind the `DocumentLoader` interface (ADR-0003, amended) |
 | Vector DB | ChromaDB only, via `langchain-chroma`, behind our own `VectorStore` ABC |
-| LangChain scope | Chroma adapter only. Everything else is LangChain-free (ADR-0003) |
+| Library-first | Default to established libraries (LangChain, LangGraph, LlamaIndex, Chroma, Pydantic, ...) over custom implementations wherever one fits; custom only for a concrete unmet requirement (ADR-0008, supersedes ADR-0003's narrower LangChain scope) |
 | Validation | Pydantic at process edges; frozen dataclasses inside (ADR-0007) |
-| Chunking | Recursive only for v1. Semantic is the documented next implementation |
+| Chunking | Recursive (via `langchain-text-splitters`' `RecursiveCharacterTextSplitter`, wrapped for page-offset attribution) only for v1. Semantic is the documented next implementation |
 | Embeddings | `BAAI/bge-small-en-v1.5` (default) + `intfloat/e5-base-v2` (comparison), one shared `SentenceTransformerEmbedder` parametrized by model name and query/passage prefix |
 | Reranker | `BAAI/bge-reranker-v2-m3` (Apache-2.0) via `CrossEncoder` (ADR-0004) |
-| LLM provider | Ollama only — `llama3.2:3b` (default), `qwen3:1.7b` (comparison). No metered inference in v1 (ADR-0002) |
+| LLM provider | Provider-agnostic (ADR-0009, supersedes ADR-0002). `OllamaProvider` is the default (local, free, `llama3.2:3b` / `qwen3:1.7b`); `OpenAICompatibleProvider` covers any OpenAI Chat Completions endpoint — OpenAI, OpenRouter, vLLM, LM Studio, LocalAI, Together, Groq, Fireworks, DeepInfra, self-hosted — via `base_url`. No app code changes to switch |
+| Pipeline strategy | Both `linear` and `agentic` registered and config-selectable; the comparison between them is itself an experiment (ADR-0010) |
+| Agent architecture | Multi-agent on LangGraph: supervisor (routing) → research orchestrator (plan, shared state, fan-out, budget) → specialist agents (retrieval-with-self-correction, synthesis, critique). Tools are deterministic wrappers over existing `core/` modules (ADR-0010) |
 | Retrieval | Dense + BM25 + Hybrid (RRF), all registered and user-selectable |
 | Evaluation dataset | ~12-15 papers, thematically clustered, LLM-assisted labels with ~20% manually validated, versioned |
 | Evaluation metrics (v1) | Retrieval: Recall@K, Precision@K, MRR, nDCG. Generation: Faithfulness, Answer Relevancy. Context Precision/Recall and Citation Faithfulness *scoring* are fast-follow — citation generation itself ships in v1 |
@@ -169,59 +193,84 @@ component ships one or two implementations behind a clean interface.
 - **Days 2-3** ✅ `core/parser/` — loading, validation, metadata, sections.
 - **Day 4** ✅ `core/chunking/` — recursive (default) + fixed (baseline).
 - **Day 5** ✅ Embeddings (shared `SentenceTransformerEmbedder`, registered
-  `bge-small` / `e5-base`). ⬜ ChromaDB `VectorStore`, collections namespaced
-  `{embedding_model}::{version}` — see "Current position" for the collection-name
-  constraint to settle first.
+  `bge-small` / `e5-base`). ✅ ChromaDB `VectorStore`, collections namespaced
+  `{embedding_model}::{version}` logically and sanitized into Chroma's charset.
 - **Days 6-7** Postgres + Alembic; `Paper`/`Chunk`/`IndexVersion` tables; wire
   ingestion to persist there alongside the vector store.
   **Checkpoint:** a PDF ingests end to end (validate → parse → chunk → embed →
   store in Chroma + Postgres) from a script.
 
-### Week 2 — Retrieval, reranking, QA generation, thin API
+### Week 2 — Retrieval, reranking, LLM providers, agent layer
 
 - **Days 8-9** `DenseRetriever`, `BM25Retriever`, `HybridRetriever` (RRF).
 - **Day 10** Reranking — `bge-reranker-v2-m3` via `CrossEncoder`.
-- **Days 11-12** `OllamaProvider` (incl. startup validation: Ollama installed,
-  running, model present, actionable error, never auto-download), `prompts/*.yaml`
-  loader, QA LangGraph pipeline (retrieve → rerank → generate → cite), `Answer`
-  dataclass, `RAGEngine` facade.
-  **Checkpoint:** `engine.ask()` works end to end.
-- **Days 13-14** FastAPI skeleton — health/ready, papers upload (async via
+- **Day 11** `core/llm/` — `LLMProvider` ABC (completion, streaming, structured
+  output, `supports_tools`), `OllamaProvider` (startup validation: installed,
+  running, model present, actionable error, never auto-download),
+  `OpenAICompatibleProvider` (`base_url` + `api_key` + `model`; one class for
+  OpenAI/OpenRouter/vLLM/LM Studio/LocalAI/Together/Groq/Fireworks/DeepInfra).
+  Both wrap LangChain chat models so they yield a `BaseChatModel` (ADR-0009).
+- **Day 12** `prompts/*.yaml` loader, `linear` pipeline strategy (retrieve →
+  rerank → generate → cite) as a LangGraph graph, `Answer` dataclass,
+  `RAGEngine` facade.
+  **Checkpoint:** `engine.ask()` works end to end on the linear path — the
+  known-good baseline the agent layer is measured against.
+- **Day 13** Agent layer foundation — deterministic tools over the existing
+  `core/` modules (`search_papers`, `retrieve_chunks`, `rerank`,
+  `fetch_paper_metadata`), `ResearchState`, and the specialist agents:
+  `RetrievalAgent` (retrieve → grade → rewrite loop), `SynthesisAgent`,
+  `CritiqueAgent`.
+- **Day 14** Supervisor (enum-constrained intent routing) + Research
+  Orchestrator (decomposition, parallel fan-out, budget caps, partial-failure
+  handling, agent-trace emission). Register `agentic` alongside `linear`.
+  **Checkpoint:** the same question answerable through both strategies, with
+  the agent trace persisted (ADR-0010).
+
+### Week 3 — API, literature review, comparison, evaluation, experiments
+
+- **Days 15-16** FastAPI skeleton — health/ready, papers upload (async via
   RQ+Redis)/list/get/chunks/delete, `POST /v1/query` with SSE streaming, API-key
   auth, rate limiting on LLM routes.
   **Checkpoint:** upload a paper and get a cited answer through the real API.
-
-### Week 3 — Literature review, comparison, evaluation, experiments
-
-- **Days 15-16** Literature review generation (multi-paper synthesis: summaries,
-  common findings, contradictions, methodology comparison, citations) +
-  `POST /v1/literature-review` (job-based).
-- **Day 17** Paper comparison pipeline + `POST /v1/compare`.
-- **Day 18** Curate the benchmark corpus; LLM-assisted query and relevance-label
+- **Day 17** Literature review via the research crew (planner → parallel
+  per-paper researchers → synthesis → critique, producing summaries, common
+  findings, contradictions, methodology comparison, citations) +
+  `POST /v1/literature-review` (job-based). One day rather than two because the
+  orchestrator and specialists already exist from Days 13-14 — the crew is
+  configuration of that topology, not new machinery.
+- **Day 18** Paper comparison pipeline + `POST /v1/compare`.
+- **Day 19** Curate the benchmark corpus; LLM-assisted query and relevance-label
   generation; manually validate ~20%; version under `datasets/`/`benchmarks/`.
-- **Days 19-20** Evaluation metrics — Recall@K/Precision@K/MRR/nDCG against the
+- **Days 20-21** Evaluation metrics — Recall@K/Precision@K/MRR/nDCG against the
   labeled set; Faithfulness/Answer Relevancy via LLM judge at temperature 0,
-  cached by (prompt hash, model id, config hash), reported mean ± std over ≥3 runs.
-- **Day 21** `PipelineBuilder` (YAML → `RAGEngine` via the registries) +
+  cached by (prompt hash, model id, config hash, agent id, turn index), reported
+  mean ± std over ≥3 runs.
+- **Day 22** `PipelineBuilder` (YAML → `RAGEngine` via the registries) +
   `Experiment`/`Evaluation`/`PipelineConfiguration`/`Dataset`/`PromptTemplate`
   tables + `POST /v1/experiments/run`, `GET /v1/experiments/{id}/evaluation`.
   **Checkpoint:** define a config, run it as an experiment, read stored metrics
-  back through the API.
+  back through the API — including `linear` vs `agentic` as a measured
+  comparison, not an assumption.
 
 ### Week 4 — Frontend, Docker, hardening, docs
 
-- **Days 22-24** Frontend — upload/browse/delete, ask + citations + retrieved-chunk
+- **Days 23-25** Frontend — upload/browse/delete, ask + citations + retrieved-chunk
   viewer, literature review, paper comparison. Use an existing component library
   rather than bespoke design.
-- **Day 25** Frontend — experiments/metrics page.
-- **Day 26** Docker Compose — frontend, backend, chromadb, postgres, redis; one
+- **Day 26** Frontend — experiments/metrics page + agent-trace viewer (the trace
+  is already persisted; this surfaces it).
+- **Day 27** Docker Compose — frontend, backend, chromadb, postgres, redis; one
   command to start.
-- **Day 27** Structured request-level logging (query, retrieved chunks, reranked
-  chunks, final prompt, answer, citations, latencies, errors).
 - **Day 28** README + any ADRs for non-obvious calls made mid-build.
-- **Days 29-30** End-to-end hardening. Full user-journey smoke test by hand
-  through the frontend, not just API calls. Confirm CI green. Merge `develop`
-  → `main`.
+- **Days 29-30** End-to-end hardening. Structured request-level logging if it
+  has not already landed. Full user-journey smoke test by hand through the
+  frontend, not just API calls. Confirm CI green. Release to `main` via the
+  allowlist copy above.
+
+**Net schedule effect of the agent layer:** ~2 days added (Days 13-14), absorbed
+by compressing literature review from two days to one — the crew reuses the
+orchestrator built on Day 14 — and by folding the old standalone logging day
+into Days 29-30. Everything from the old Day 13 onward shifts by one day.
 
 ---
 
@@ -235,12 +284,24 @@ the project's actual thesis.
    count for stochastic metrics below 3.
 2. Simplify literature-review / comparison prompt depth (fewer structured
    sub-sections) rather than dropping either feature.
-3. Frontend: functional-but-plain over polished — drop the metrics visualization,
-   keep a plain comparison table.
+3. Frontend: functional-but-plain over polished — drop the metrics visualization
+   and the agent-trace viewer (the trace is still persisted and readable via the
+   API), keep a plain comparison table.
 4. Rate limiting: ship a minimal fixed-window limiter. Auth stays a single static
    API key; do not add roles or scopes.
-5. Structured request-level logging (Day 27) can slip past Day 30 without
-   blocking a demoable product.
+5. Structured request-level logging can slip past Day 30 without blocking a
+   demoable product.
+6. Reduce the agent roster before touching the topology: drop `CritiqueAgent`
+   first (citations are still generated and checked deterministically), then the
+   supervisor (route from the API path instead of classifying intent). Keep the
+   orchestrator and `RetrievalAgent` — the self-correction loop is the part that
+   actually moves the retrieval metrics.
+7. **Last resort:** ship `linear` only and carry `agentic` as documented,
+   partially-built future work. This is deliberately last — the multi-agent
+   architecture is a headline product decision (ADR-0010), not a nice-to-have.
+   It is nonetheless a *safe* cut rather than a broken one, because `linear` is
+   a fully independent registered strategy and stays the known-good path
+   throughout.
 
 ---
 

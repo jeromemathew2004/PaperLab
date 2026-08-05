@@ -81,14 +81,23 @@ The first version will NOT include:
 - Fine-tuning language models
 - Training embedding models
 - Multi-user collaboration
-- Cloud deployment
+- Cloud **deployment** (hosting the app itself — see the note below)
 - Real-time collaboration
 - Mobile application
 - Knowledge graph generation
 - GraphRAG
-- Agentic RAG
 
 These may be implemented in future versions.
+
+**Agentic RAG is no longer a non-goal.** It moved into v1 scope as a full
+multi-agent architecture (supervisor → research orchestrator → specialist
+agents) — see §5a and `docs/adr/0010-multi-agent-architecture.md`.
+
+**"Cloud deployment" here means hosting the application**, which stays out of
+scope for v1 (local Docker Compose only). It does *not* mean cloud inference:
+as of `docs/adr/0009-provider-agnostic-inference.md` the LLM layer can point at
+any OpenAI-compatible endpoint — hosted or self-hosted, free or metered — as a
+configuration choice, while defaulting to local Ollama.
 
 ---
 
@@ -99,7 +108,9 @@ These may be implemented in future versions.
 - **Chunking:** Recursive only for v1 (single tuned default). Semantic chunking is the documented next implementation to add; Fixed chunking remains a trivial fallback.
 - **Embedding model:** `BAAI/bge-small-en-v1.5` (tuned default) and `intfloat/e5-base-v2` (comparison option, proves the interface is swappable), both loaded via a shared sentence-transformers-based embedder.
 - **Vector database:** ChromaDB only. FAISS/Qdrant/Milvus/Pinecone remain interface-compatible but out of scope for v1.
-- **LLM providers:** Ollama only — no cloud LLM in the MVP, to guarantee zero metered inference cost. Local models: `llama3.2:3b` (default), `qwen3:1.7b` (comparison). Cloud providers (Claude, OpenAI, Gemini) remain interface-compatible via the same `LLMProvider` abstraction and are reintroduced as opt-in once a Cloud Deployment phase (see `implementation_plan.md` Future Phases) deliberately accepts metered cost.
+- **LLM providers:** Two implementations, both v1 (see `docs/adr/0009-provider-agnostic-inference.md`). `OllamaProvider` is the **default** — local, no API key, zero metered cost, so an untouched checkout still runs for free. `OpenAICompatibleProvider` targets the OpenAI Chat Completions *wire protocol* rather than a vendor, so one class covers OpenAI, OpenRouter, vLLM, LM Studio, LocalAI, Together AI, Groq, Fireworks AI, DeepInfra, and any self-hosted OpenAI-compatible server via `base_url` + `api_key` + `model`. The app runs fully locally, on a free cloud tier, on a self-hosted inference server, or on a commercial API with **no application code change**. Local comparison models: `llama3.2:3b`, `qwen3:1.7b`.
+- **Pipeline strategy:** Both `linear` (retrieve → rerank → generate → cite) and `agentic` (multi-agent, below) ship in v1 as registered, config-selectable strategies. Keeping both is deliberate: it lets the evaluation harness *measure* whether the agent layer beats the deterministic pipeline instead of assuming it, and keeps a known-good path if the agent layer regresses.
+- **Agent architecture:** Multi-agent, in three layers — a routing **supervisor**, a **research orchestrator** that owns decomposition/shared state/parallel fan-out/budget, and stateless **specialist agents** (retrieval-with-self-correction, synthesis, critique). Built on LangGraph. Deterministic non-LLM tools wrap the existing `core/` retrieval modules, so the agent layer sits on top of the retrieval engine rather than replacing it. See `docs/adr/0010-multi-agent-architecture.md`.
 - **Retrieval:** Dense, BM25, and Hybrid all stay in MVP — retrieval-strategy comparison is the actual thesis of this project, unlike embedding/vector-DB breadth.
 - **Reranking:** One real reranker model (not a passthrough stub) — `BAAI/bge-reranker-v2-m3` (Apache-2.0). Jina's reranker was evaluated but is CC-BY-NC-4.0 (non-commercial-only) and was dropped in favor of a permissively-licensed default; it remains a valid future optional implementation.
 
@@ -448,16 +459,20 @@ Display:
 Future versions may include:
 
 - GraphRAG
-- Agentic RAG
 - Multimodal RAG
 - Citation graphs
 - Timeline visualization
 - Knowledge graphs
 - Research gap identification
-- Contradiction detection
 - Paper recommendation system
 - Adaptive retrieval
 - Context compression
+- Additional agent roles beyond the v1 set (e.g. a planning agent that proposes
+  its own experiment configurations, or a methodology-extraction specialist)
+
+Agentic RAG moved out of this list and into v1 — see §5a and
+`docs/adr/0010-multi-agent-architecture.md`. Contradiction detection also moved
+into v1 implicitly, as part of the literature-review crew's synthesis output.
 
 ---
 
@@ -467,8 +482,8 @@ The project will be considered successful if it can meet the following measurabl
 
 - Retrieval: nDCG@10 ≥ 0.7 and Recall@10 ≥ 0.8
 - Generation: Faithfulness ≥ 0.85
-- Performance: p95 end-to-end query latency < 8s (local Ollama LLM — the only provider in v1; a cloud-LLM latency target returns if/when the Future Cloud Deployment phase reintroduces one)
-- Cost: no metered inference cost in v1 (Ollama-only, self-hosted). A per-query cost target only becomes meaningful again if a paid provider is reintroduced post-MVP.
+- Performance: p95 end-to-end query latency < 8s on the `linear` pipeline with the default local Ollama provider. The `agentic` pipeline makes several LLM calls per request and is measured separately — its target is p95 < 30s locally, and latency-vs-quality against `linear` is itself one of the reported experiment results rather than a pass/fail gate.
+- Cost: zero metered inference cost on a default checkout (Ollama is the default provider, self-hosted). Pointing at a metered OpenAI-compatible endpoint is an opt-in config change (ADR-0009); when one is configured, per-run token/call budgets (`configs/default.yaml` → `agents`) bound the cost of an agentic run.
 - CI: the evaluation-regression gate (§9 Maintainability) passes on every merged PR
 - Reproducibility: repeated evaluation runs report mean ± std within an agreed tolerance (see §9 Evaluation Reproducibility)
 
@@ -546,7 +561,7 @@ The completed MVP should include:
 
 Lower priority, explicitly not blocking MVP delivery:
 
-- Cost-per-query ($) dashboard metric — moot while v1 is Ollama-only with no metered inference cost; becomes relevant again if a paid provider is reintroduced (see Future Phase: Cloud Deployment, `implementation_plan.md`)
+- Cost-per-query ($) dashboard metric — zero on the default local provider, so not blocking. It becomes genuinely useful now that a metered OpenAI-compatible endpoint is a supported v1 configuration (ADR-0009), especially for agentic runs which make several calls per request; token counts are recorded either way, so this is a display feature rather than new instrumentation
 - Structured request-level logging with correlation/request IDs across API log lines (distinct from the engine returning full intermediate state — retrieved/reranked chunks, final prompt, citations — which is in scope for v1 since the evaluation harness depends on it)
 - Pre-commit hooks, dependency lockfile governance process (note: `uv.lock` is still committed from day one as a free byproduct of using `uv`, this only defers building process/enforcement around it), CHANGELOG
 - Load testing (k6/locust) to substantiate latency NFRs with real numbers

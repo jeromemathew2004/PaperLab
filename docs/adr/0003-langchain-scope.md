@@ -1,11 +1,27 @@
 # ADR 0003: LangChain scope — selective use behind project-owned interfaces
 
-**Status:** Accepted (amended 2026-08-05, see "Amendment" below)
+**Status:** Superseded on scope by ADR-0008 (2026-08-05); PDF-loading amendment below still applies.
 **Date:** 2026-08-05
 
 ## Decision
 
-LangChain is used only for the Chroma vector-store integration (`langchain-chroma`), wrapped behind this project's own `VectorStore` ABC in `core/retrieval/vector_store/`. LangChain types never leak outside the infrastructure layer. PDF loading, chunking, embeddings, retrieval logic, reranking, generation, pipeline orchestration, and evaluation are all independent of LangChain.
+~~LangChain is used only for the Chroma vector-store integration
+(`langchain-chroma`), wrapped behind this project's own `VectorStore` ABC in
+`core/retrieval/vector_store/`. LangChain types never leak outside the
+infrastructure layer. PDF loading, chunking, embeddings, retrieval logic,
+reranking, generation, pipeline orchestration, and evaluation are all
+independent of LangChain.~~
+
+**Superseded 2026-08-05 by [ADR-0008](0008-library-first-implementation.md):**
+the "adopt LangChain broadly" alternative this ADR rejected below is now the
+default instead. LangChain, LangGraph, and split-out packages
+(`langchain-text-splitters`, etc.) may be used anywhere they fit — chunking,
+retrieval, generation — not only at the vector-store boundary. The rationale
+and trade-offs originally recorded here remain accurate as a record of why the
+narrow-scope decision was made at Day 1; see ADR-0008 for why it was reversed.
+The PDF-loading amendment immediately below is independent of this reversal
+and still holds: `pypdf` stays direct because `langchain-community`'s loader
+is sunset upstream, not because of LangChain scope.
 
 ## Amendment (2026-08-05): PDF loading moved off LangChain
 

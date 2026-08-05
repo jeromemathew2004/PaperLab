@@ -48,7 +48,24 @@ The architecture should:
  Document      Retrieval    Evaluation
  Pipeline       Pipeline      Pipeline
       │           │            │
-      └───────────┼────────────┘
+      │           ▼            │
+      │   ┌───────────────┐    │   pipeline strategy is config-selectable
+      │   │ linear │ agentic│   │   (see §5 Agent Layer, ADR-0010)
+      │   └───┬───────┬────┘    │
+      │       │       ▼         │
+      │       │  ┌──────────────────────┐
+      │       │  │      SUPERVISOR      │  routes to a capability
+      │       │  └──────────┬───────────┘
+      │       │             ▼
+      │       │  ┌──────────────────────┐
+      │       │  │ RESEARCH ORCHESTRATOR│  plan · state · fan-out
+      │       │  └──────────┬───────────┘  budget · aggregation
+      │       │      ┌──────┼──────┐
+      │       │      ▼      ▼      ▼
+      │       │  Retrieval Synth Critique   specialist agents
+      │       │      └──────┼──────┘
+      │       └─────────────┤
+      └───────────┬─────────┘
                   ▼
           Vector Database
                   │
@@ -56,7 +73,15 @@ The architecture should:
            Embedding Models
                   │
                   ▼
-            Large Language Model
+         LLM Provider (interface)
+                  │
+        ┌─────────┴──────────┐
+        ▼                    ▼
+     Ollama          OpenAI-compatible
+   (default,          (OpenAI · OpenRouter · vLLM
+    local, free)       LM Studio · LocalAI · Together
+                       Groq · Fireworks · DeepInfra
+                       · any self-hosted endpoint)
 
 
         CI Pipeline (GitHub Actions)
@@ -114,7 +139,7 @@ Technology
 
 - LangChain — vector store adapter (`langchain-chroma`) only. PDF loading uses `pypdf` directly; `langchain-community` is sunset upstream (see `docs/adr/0003-langchain-scope.md`).
 - Pydantic — validation at process edges only: configuration/prompt YAML, LLM structured output, API request/response models, settings. Internal pipeline types (`Document`, `Chunk`, `Answer`) are frozen dataclasses (see `docs/adr/0007-pydantic-at-the-edges.md`).
-- LangGraph — orchestrates the query/generation pipeline as an explicit graph (retrieve → rerank → generate → cite), keeping pipeline steps swappable and inspectable
+- LangGraph — orchestrates both query/generation strategies as explicit graphs: the `linear` pipeline (retrieve → rerank → generate → cite) and the `agentic` multi-agent topology (supervisor → research orchestrator → specialist agents). `langgraph-prebuilt` supplies the agent and handoff constructors. Keeping pipeline steps as graph nodes is what makes them swappable, inspectable, and traceable — see §5 Agent Layer and `docs/adr/0010-multi-agent-architecture.md`
 
 ---
 
@@ -167,16 +192,22 @@ Future (post-MVP, interface-compatible)
 
 ## LLM Providers
 
-MVP (see `PRD.md` §5a) — **Ollama only**, to guarantee zero metered inference cost in v1
+Provider-agnostic by design — see `docs/adr/0009-provider-agnostic-inference.md`. Two implementations ship in v1 behind one `LLMProvider` interface:
 
-- Ollama — local, models `llama3.2:3b` (default) and `qwen3:1.7b` (comparison)
+- **`OllamaProvider`** — the **default**. Local, no API key, zero metered cost, so an untouched checkout runs for free. Models `llama3.2:3b` (default) and `qwen3:1.7b` (comparison).
+- **`OpenAICompatibleProvider`** — written against the OpenAI Chat Completions *wire protocol*, not a vendor, so one class serves every backend exposing that interface: OpenAI, OpenRouter, vLLM, LM Studio, LocalAI, Together AI, Groq, Fireworks AI, DeepInfra, and any self-hosted OpenAI-compatible server. Selected entirely by `base_url` + `api_key` + `model`.
 
-Future (post-MVP, interface-compatible; reintroduced as opt-in in the Cloud Deployment phase — see `implementation_plan.md` Future Phases)
+The application therefore runs fully locally, on a free cloud tier, on a self-hosted inference server, or on a commercial API **without any application code change** — switching is a config edit.
 
-- Anthropic (Claude)
-- OpenAI
-- Google Gemini
-- vLLM / TGI (self-hosted, higher-throughput alternative to Ollama for concurrent production traffic)
+Interface surface: completion, streaming, Pydantic-validated structured output, and a `supports_tools` capability flag. The flag is load-bearing rather than informational — not every model/endpoint implements tool calling, and the agent orchestrator uses it to choose between real tool calling and constrained structured-output routing instead of failing against a backend that silently ignores a `tools` payload.
+
+Per ADR-0008 (library-first), these wrap `langchain-ollama`'s `ChatOllama` and `langchain-openai`'s `ChatOpenAI` (which already accepts an arbitrary `base_url`) rather than hand-rolled HTTP clients. Both yield a LangChain `BaseChatModel`, which is exactly what LangGraph's agent constructors consume.
+
+Cost guardrails, since metered endpoints are now reachable: Ollama stays the default in `configs/default.yaml`; API keys come from environment variables only; per-run token/call budgets are enforced by the orchestrator; rate limiting on LLM-calling routes (§13) already applies; and the resolved provider + model id is part of the evaluation config hash, so metrics are never silently compared across backends.
+
+Future (post-MVP, interface-compatible)
+
+- Anthropic (Claude) and Google Gemini — native SDK providers. Neither speaks the OpenAI Chat Completions protocol natively, so each needs its own `LLMProvider` implementation rather than a `base_url` change.
 
 ---
 
@@ -344,6 +375,12 @@ Operations
 
 Collections are namespaced `{embedding_model}::{version}`. Switching the embedding model for a corpus requires an explicit reindex operation — vectors from different models are never mixed or silently reused.
 
+**Logical vs. physical collection names.** `{embedding_model}::{version}` is the *logical* name and stays the contract everywhere it is surfaced — API responses, `IndexVersion` rows, logs. ChromaDB, however, restricts collection names to 3–512 characters from `[a-zA-Z0-9._-]` starting and ending alphanumeric, so `bge-small::v1` is rejected outright. `core/retrieval/vector_store/base.py` therefore maps each illegal character to `_` on the way into Chroma (`bge-small::v1` → `bge-small__v1`) and records the logical name in the collection's metadata so the mapping stays inspectable.
+
+Sanitizing at the backend boundary — rather than changing the separator in this document — keeps one backend's charset limits from dictating a cross-cutting naming contract that Qdrant or FAISS would constrain differently. The invariant that matters is preserved either way: distinct logical names always produce distinct physical names, so two embedding models can never land in one collection.
+
+**Scores.** Collections are created with cosine space (`hnsw:space`), since both MVP embedders L2-normalize. Chroma reports *distance*; the store converts to similarity (`1 - distance`) so every retriever and the RRF fusion sorts descending without knowing which backend produced the number.
+
 ---
 
 ## Retrieval Module
@@ -392,6 +429,46 @@ Generate
 - Literature reviews
 - Paper comparisons
 - Summaries
+
+Invoked either directly by the `linear` pipeline strategy, or as a tool/node by the agent layer below.
+
+---
+
+## Agent Layer
+
+Responsibilities
+
+Run the `agentic` pipeline strategy: decide *what* a request needs, plan *how* to produce it, and execute that plan across specialist agents. Built on LangGraph — see `docs/adr/0010-multi-agent-architecture.md`.
+
+Three layers, with deliberately separated concerns:
+
+**Supervisor** — routing only. Classifies intent and dispatches to a capability (QA / literature review / comparison). No tools; constrained to a fixed enum via structured output, so a small model can do it reliably. Bypassed when the API route already declares intent (`POST /v1/literature-review` knows what it is); only free-form `POST /v1/query` needs it.
+
+**Research Orchestrator** — owns execution. This is the layer that makes the system more than a router:
+
+- decomposes a request into sub-tasks
+- holds the shared `ResearchState` every agent reads and writes
+- fans specialist agents out in parallel (one per paper or per theme for a literature review)
+- enforces per-run budget (max agent turns, max tool calls, max wall-clock)
+- handles partial failure — one failed researcher yields a review with a noted gap, not a failed job
+- aggregates results and emits the agent trace
+
+Keeping planning and state here rather than inside the agents is what lets specialists stay stateless and composable.
+
+**Specialist agents** — one job each, no shared state of their own:
+
+- `RetrievalAgent` — self-correcting loop: retrieve → grade the chunks → rewrite the query and re-retrieve when they're weak
+- `SynthesisAgent` — graded chunks → prose with inline citations
+- `CritiqueAgent` — verifies every claim maps to a real retrieved chunk; flags unsupported ones
+
+**Tools** are deterministic and non-LLM — `search_papers`, `retrieve_chunks`, `rerank`, `fetch_paper_metadata` are thin wrappers over the existing `core/` modules. The agent layer sits *on top of* the retrieval engine and never replaces it, so `core/retrieval/` and `core/reranking/` stay independently testable and independently benchmarked.
+
+Reproducibility (see §15 and `PRD.md` §8):
+
+- all agent LLM calls at temperature 0
+- cache key extended from `(prompt hash, model id, config hash)` to also carry `(agent id, turn index)`
+- a full **agent trace** — every node entered, tool call, prompt, response — persisted on the `Answer` / `Job` record. This is the agentic analogue of the `final_prompt` requirement; without it, Faithfulness scoring over a multi-turn run is not computable
+- budget caps bound both cost and variance, making a runaway loop a bounded failure
 
 ---
 
@@ -505,6 +582,10 @@ Store in Vector Database
 
 ## Query Pipeline
 
+Two registered strategies, selected by config (`pipeline: linear` / `pipeline: agentic`). Both ship in v1 — keeping both is what lets the evaluation harness *measure* whether the agent layer beats the deterministic pipeline rather than assuming it, and keeps a known-good path if the agent layer regresses.
+
+### `pipeline: linear`
+
 ```
 User Query
 
@@ -540,6 +621,54 @@ Attach Citations
 
 Display Result
 ```
+
+### `pipeline: agentic`
+
+```
+User Query
+
+↓
+
+Supervisor  ── classify intent ──►  QA │ Literature Review │ Comparison
+
+↓
+
+Research Orchestrator
+  · decompose into sub-tasks
+  · initialise shared ResearchState
+  · allocate budget (turns / tool calls / wall-clock)
+
+↓
+
+┌─────────────── parallel fan-out ───────────────┐
+│                                                │
+▼                                                ▼
+RetrievalAgent (per paper / per theme)      RetrievalAgent
+  retrieve ──► grade chunks                    ...
+      ▲             │
+      │      weak   │ good
+      └── rewrite ◄─┤
+                    ▼
+              graded chunks
+└────────────────────┬───────────────────────────┘
+                     ▼
+              SynthesisAgent  ── prose + inline citations
+
+                     ↓
+
+              CritiqueAgent  ── every claim ↔ real chunk?
+                     │
+        unsupported  │  passes
+              ┌──────┴──────┐
+              ▼             ▼
+        back to Synthesis   Attach Citations
+        (within budget)           ↓
+                            Agent trace persisted
+                                  ↓
+                            Display Result
+```
+
+Every LLM call above runs at temperature 0 and is cached by `(prompt hash, model id, config hash, agent id, turn index)`. The full trace is persisted on the `Answer` / `Job` record — required for Faithfulness scoring over a multi-turn run.
 
 ---
 
@@ -773,6 +902,8 @@ core/
 ├── embeddings/
 ├── retrieval/
 ├── reranking/
+├── llm/          (LLMProvider ABC + ollama / openai_compatible)
+├── agents/       (supervisor, orchestrator, specialists, tools)
 ├── generation/
 └── evaluation/
 
@@ -967,13 +1098,16 @@ Every component should be independently replaceable.
 Potential future modules
 
 - GraphRAG
-- Agentic RAG
 - Knowledge Graph
 - Citation Graph
 - Paper Recommendation Engine
 - Research Gap Detection
 - Multimodal Retrieval
-- **Cloud Deployment** — frontend on Vercel, backend on a rented VPS/cloud VM, optional vLLM/TGI serving backend as a production-throughput upgrade over Ollama, optional Docker Compose → Kubernetes migration. This is also the natural point to reintroduce cloud LLM providers (Claude/OpenAI/Gemini) as opt-in `LLMProvider` implementations, since it's when the project would deliberately accept metered API cost — paired with the rate-limiting middleware already required in v1 (§13 Security).
+- Additional agent roles beyond the v1 set — e.g. a planning agent that proposes its own experiment configurations, or a methodology-extraction specialist
+- Native-SDK LLM providers (Anthropic Claude, Google Gemini) — neither speaks the OpenAI Chat Completions protocol, so each needs its own `LLMProvider` implementation rather than a `base_url` change (ADR-0009)
+- **Cloud Deployment** — frontend on Vercel, backend on a rented VPS/cloud VM, optional Docker Compose → Kubernetes migration. Note this now means *hosting the application*: cloud **inference** is already a v1 configuration option via `OpenAICompatibleProvider` (ADR-0009), and vLLM/TGI is reachable today through that same provider rather than being a future item.
+
+Agentic RAG left this list in favor of v1 scope — see §5 Agent Layer and `docs/adr/0010-multi-agent-architecture.md`.
 - Multi-user Collaboration
 
 The architecture should be flexible enough to integrate these modules without requiring major redesign.

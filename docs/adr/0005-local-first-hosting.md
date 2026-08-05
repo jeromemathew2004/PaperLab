@@ -14,7 +14,9 @@ The MVP is deployed locally via Docker Compose on the developer's own machine. N
 
 ## Rationale
 
-Combined with ADR 0002 (Ollama-only LLM) and the permissively-licensed embeddings/reranker, local-only hosting makes the entire v1 stack genuinely $0 in marginal/recurring cost — no metered API calls, no rented infrastructure, just compute on hardware already owned. This directly satisfies the "no recurring cost" constraint driving several of the MVP's technical choices.
+Combined with a local default LLM and the permissively-licensed embeddings/reranker, local-only hosting makes the entire v1 stack genuinely $0 in marginal/recurring cost — no metered API calls, no rented infrastructure, just compute on hardware already owned. This directly satisfies the "no recurring cost" constraint driving several of the MVP's technical choices.
+
+**Note (2026-08-05):** this originally read "Combined with ADR 0002 (Ollama-only LLM)". [ADR-0009](0009-provider-agnostic-inference.md) superseded that lock — v1 can now point at any OpenAI-compatible endpoint, including metered ones. The $0 claim above still holds for a default checkout, because Ollama remains the default provider and reaching for a paid endpoint is an explicit opt-in config change. This ADR's own decision (local-only *hosting* of the application) is unaffected.
 
 ## Trade-offs
 
