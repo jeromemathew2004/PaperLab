@@ -68,62 +68,91 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 10 — reranking (`core/reranking/`): the `Reranker`
-interface and `CrossEncoderReranker`, registered as `bge-reranker-v2-m3`. Week 1
-and the retrieval half of Week 2 are done.
+**Last completed:** Day 11 — `core/llm/`: the `LLMProvider` ABC,
+`OllamaProvider` (registered `ollama`), and `OpenAICompatibleProvider`
+(registered `openai_compatible`). Every generation path the rest of the build
+depends on now exists.
 
-✅ **Pushed, and CI is green on both jobs.** The `persistence` job ran the
-`postgres`-marked tests against a real PostgreSQL 16 for the first time — 21
-passed. **Days 6-7 are now genuinely verified**, not written-but-unproven, and
-the two-store ingestion path is confirmed against the real schema.
+Completion, streaming and structured output are implemented **once** on the ABC
+against a LangChain `BaseChatModel`, so a provider supplies only what genuinely
+differs per backend: how to build that chat model, how to check it can serve, and
+what it can do. That is what keeps the two providers at roughly 100 lines each
+rather than two parallel implementations of the same three methods.
 
-The first run failed, as this section predicted it would. Two real defects, both
-invisible without a live database, both now fixed:
+Two decisions worth not re-litigating:
 
-1. **The fixture's Alembic URL was ignored.** `alembic/env.py` takes its URL
-   from `DATABASE_URL` and overwrites `sqlalchemy.url` unconditionally — that is
-   what guarantees migrations and the app cannot target different databases. The
-   `postgres_engine` fixture set that same option and assumed it stuck, so its
-   `upgrade`/`downgrade` ran against the `DatabaseSettings` default
-   (`research_rag`) instead of `TEST_DATABASE_URL`. All 20 tests errored with
-   `database "research_rag" does not exist`. CI's two migration *steps* passed
-   throughout because they set `DATABASE_URL` explicitly, which is exactly why
-   the mismatch stayed hidden — and the documented local procedure below would
-   have failed identically. The fixture now sets the variable, scoped to the two
-   Alembic calls.
-2. **The drift check flagged a false positive** — the third candidate this
-   section named. `Chunk.section` is an `Enum(native_enum=False,
-   create_constraint=True)`, so SQLAlchemy attaches its CHECK behind a
-   `_create_rule`, evaluated only while emitting DDL. Alembic 1.19's new
-   check-constraint autogenerate plugin skips rule-guarded constraints when
-   reading metadata but still reflects them from the database, so
-   `ck_chunk_section` — declared identically in the models *and* the migration —
-   read as a constraint to drop. That one class of false positive is now
-   filtered, with the exempt names derived from the metadata and a test pinning
-   the exemption to exactly `ck_chunk_section` so it cannot widen unnoticed.
+1. **Ollama's startup check talks to the `ollama` client, not to
+   `ChatOllama(validate_model_on_init=True)`.** One `show` call answers all three
+   questions at once — daemon reachable, model pulled, capabilities — and the
+   library's own path reports those failures as two different exception types,
+   one of them wrapped by Pydantic into a validator error. Callers need a single
+   `LLMUnavailableError` whose message names the fix (`ollama serve`,
+   `ollama pull <model>`), so the check is ours and the generation path stays the
+   library's. `validate_model_on_init` is pinned `False` so there is exactly one
+   check.
+2. **`OpenAICompatibleProvider.validate()` does not probe the endpoint.**
+   Compatible servers implement varying subsets of the spec, so a probe would
+   report failure for backends that work. It validates the configuration (model
+   present, `base_url` an absolute http(s) URL — the missing-scheme typo is the
+   common one) and builds the client. ADR-0009 already accepts this asymmetry:
+   the interface is honest about capability rather than pretending parity, which
+   is also why `supports_tools` is *declared* there and *probed* on Ollama.
 
-Neither was a schema defect: the migration applies, reverses, and matches the
-models. Worth not re-litigating — the guarantee in `env.py` is deliberate, and
-programmatic callers must set `DATABASE_URL` rather than the config option.
+`supports_tools` on Ollama reads the model's own capability list rather than
+guessing from its name. A daemon too old to report capabilities reads as
+`False`, which routes the Day-14 orchestrator down the structured-output path —
+the one that works on every backend.
 
-The 8 reranking integration tests remain unrun anywhere — they download ~2GB of
-weights, and like the embedding ones they are excluded from CI by design. Run
-them deliberately (`uv run pytest -m integration`) before trusting any claim
-about ranking *quality*; the unit suite proves the wiring, not the model.
+**A harness defect this surfaced, now fixed.** `tests/integration/conftest.py`
+declared `clean_tables` as `autouse=True` with `postgres_engine` as a
+*parameter*, so pytest resolved a live PostgreSQL for **every** test in
+`tests/integration/` — including the ones that only load model weights. That is
+why the embedding and reranking integration tests were recorded as "unrun
+because they download weights": they were in fact unrunnable without a database,
+and `uv run pytest -m integration` as documented above would have failed on any
+machine lacking one. The fixture now resolves the engine lazily and only for
+tests carrying the `postgres` marker — the same marker CI selects them with.
+Autouse is kept, because a database test that forgets to ask for cleaning does
+not fail, it contaminates the next one. Verified both directions: the LLM tests
+now run without a database, and all 21 `postgres`-marked tests still demand one.
 
-**Next up:** Day 11 — `core/llm/`: the `LLMProvider` ABC, `OllamaProvider`, and
-`OpenAICompatibleProvider`. Nothing is half-written. What is in place for it:
+**Partly verified locally.** Ollama is now installed on the development machine,
+with **no models pulled**. That is enough to have verified the failure path
+against a real daemon rather than a fake: `OllamaProvider().validate()` returns
+`LLMUnavailableError: Ollama model 'llama3.2:3b' is not installed. Pull it with
+'ollama pull llama3.2:3b'`, from a genuine 404, and
+`test_a_model_that_was_never_pulled_is_reported_as_such` passes.
 
-- Both providers wrap LangChain chat models and yield a `BaseChatModel`
-  (ADR-0009); `langchain-ollama` and `langchain-openai` are already dependencies.
-- `supports_tools` is a real capability flag the Day-14 orchestrator branches on,
-  not documentation — small local models degrade at tool calling first.
-- `OllamaProvider` validates at startup (installed, running, model present) with
-  an actionable error, and never auto-downloads a model.
-- **Unresolved:** `BM25Retriever` builds its index once at construction and does
-  not see later ingestion. Fine for the benchmark corpus, but the eventual
-  `RAGEngine`/API needs a deliberate answer for how the lexical index is
-  refreshed after an upload. Decide it when the engine is wired (Day 12).
+The other 10 need a pulled model and remain unrun. Run
+`uv run pytest -m integration -k llm` after `ollama pull llama3.2:3b` before
+trusting any claim about generation *quality* or about temperature-0
+reproducibility; the 78 unit tests prove the wiring, not the model. The last
+class is the one that would justify ADR-0009 empirically: Ollama also serves an
+OpenAI-compatible endpoint at `/v1`, so `OpenAICompatibleProvider` is pointed at
+the same daemon and must produce the same answer — the ADR's central claim,
+testable for free and without a key.
+
+The 8 reranking and 9 embedding integration tests likewise remain unrun (~2GB of
+weights), though they are at least *runnable* now.
+
+**Next up:** Day 12 — `prompts/*.yaml` loader, the `linear` pipeline strategy as
+a LangGraph graph, the `Answer` dataclass, and the `RAGEngine` facade. What is in
+place for it: every stage it composes (parse → chunk → embed → store → retrieve →
+rerank → generate) now exists and is registered, so the engine is wiring rather
+than new machinery.
+
+- **Unresolved, and now due:** `BM25Retriever` builds its index in `__init__`
+  from a fixed `Sequence[Chunk]` and holds it in process memory. Ingestion writes
+  to Postgres and Chroma only — it never touches that index. Dense retrieval
+  survives an upload because Chroma is a store queried at request time; BM25 does
+  not, and the failure is silent: a `hybrid` query after an upload still returns
+  results, just without the lexical half's contribution for the new paper. Today
+  nothing is bitten (tests and benchmarks construct the retriever *after*
+  ingesting a fixed corpus), but a long-lived API process holding a retriever
+  across uploads would be. Decide ownership and timing when the engine is wired —
+  the leading candidate is a process-level index rebuilt lazily against a corpus
+  version bumped by ingestion, which suits a 12-15 paper benchmark corpus without
+  introducing an incrementally-updatable lexical index.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -143,7 +172,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 385 tests passing (38 integration tests deselected), 69 files
+commit: 463 tests passing (49 integration tests deselected), 78 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -162,9 +191,9 @@ uv run alembic upgrade head
 uv run pytest -m postgres
 ```
 
-`-m postgres` selects the 21 tests that need a database and leaves out the 17
-that download model weights. Both sets are also marked `integration`, so neither
-runs by default.
+`-m postgres` selects the 21 tests that need a database and leaves out the 28
+that download model weights or call a live LLM. Both sets are also marked
+`integration`, so neither runs by default.
 
 ### Done
 
@@ -235,10 +264,22 @@ runs by default.
   ties preserve retrieval order, so a reranker that cannot separate two chunks
   defers rather than reshuffling. 40 unit tests + 8 integration.
 
+- **Day 11** — `core/llm/`: `LLMProvider` ABC, `OllamaProvider` (registered
+  `ollama`, the default), and `OpenAICompatibleProvider` (`openai_compatible`).
+  `complete` / `stream` / `structured` live on the ABC, implemented once against
+  a LangChain `BaseChatModel` (ADR-0009); each provider supplies only
+  `chat_model`, `validate()`, identity and `supports_tools`. A system
+  instruction is always a separate `SystemMessage`, never concatenated onto the
+  prompt — that is also what keeps retrieved chunk text (untrusted data,
+  `PRD.md` §13) out of the instruction slot. `stream` validates before returning
+  its iterator, so a bad call fails at the call site rather than inside an
+  endpoint already streaming. 78 unit tests + 11 integration (unrun — see
+  "Current position").
+
 ### Not yet started
 
-Everything from Day 11 onward. No LLM provider, agent layer, API, frontend, or
-evaluation code exists yet — those directories are scaffolded with
+Everything from Day 12 onward. No pipeline strategy, agent layer, API, frontend,
+or evaluation code exists yet — those directories are scaffolded with
 docstring-only `__init__.py` files.
 
 ---
@@ -299,9 +340,9 @@ component ships one or two implementations behind a clean interface.
 
 - **Days 8-9** ✅ `DenseRetriever`, `BM25Retriever`, `HybridRetriever` (RRF).
 - **Day 10** ✅ Reranking — `bge-reranker-v2-m3` via `CrossEncoder`.
-- **Day 11** `core/llm/` — `LLMProvider` ABC (completion, streaming, structured
-  output, `supports_tools`), `OllamaProvider` (startup validation: installed,
-  running, model present, actionable error, never auto-download),
+- **Day 11** ✅ `core/llm/` — `LLMProvider` ABC (completion, streaming,
+  structured output, `supports_tools`), `OllamaProvider` (startup validation:
+  reachable, model present, actionable error, never auto-download),
   `OpenAICompatibleProvider` (`base_url` + `api_key` + `model`; one class for
   OpenAI/OpenRouter/vLLM/LM Studio/LocalAI/Together/Groq/Fireworks/DeepInfra).
   Both wrap LangChain chat models so they yield a `BaseChatModel` (ADR-0009).

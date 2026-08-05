@@ -82,14 +82,28 @@ def session_factory(postgres_engine: Engine) -> sessionmaker[Session]:
 
 
 @pytest.fixture(autouse=True)
-def clean_tables(postgres_engine: Engine) -> Iterator[None]:
-    """Empty every table before each test.
+def clean_tables(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Empty every table before each ``postgres``-marked test.
 
     ``TRUNCATE ... CASCADE`` rather than dropping and recreating: it is far
     faster per test and keeps the migrated schema (including the enum type)
     exactly as the migration built it.
+
+    Autouse, because a database test that forgets to ask for cleaning does not
+    fail -- it contaminates whichever test runs next. But autouse applies to
+    every test in this directory, and most of them (embeddings, reranking, LLM
+    providers) never touch a database. So the database is resolved lazily and
+    only for tests carrying the ``postgres`` marker: the marker that selects
+    them in CI is the same one that opts them into truncation. Requesting
+    ``postgres_engine`` as a parameter instead would make a running PostgreSQL a
+    precondition for running a model-weights test, which is how those tests
+    quietly became unrunnable on a machine without one.
     """
+    if "postgres" not in request.keywords:
+        yield
+        return
+    engine: Engine = request.getfixturevalue("postgres_engine")
     tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
-    with postgres_engine.begin() as connection:
+    with engine.begin() as connection:
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     yield
