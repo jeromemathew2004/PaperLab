@@ -65,19 +65,69 @@ def make_chunks(checksum: str = CHECKSUM_A, count: int = 3) -> tuple[Chunk, ...]
     )
 
 
+def _schema_type_check_constraints() -> frozenset[str]:
+    """Names of CHECK constraints SQLAlchemy generates from a ``SchemaType``.
+
+    ``Chunk.section`` is an ``Enum(native_enum=False, create_constraint=True)``,
+    so its CHECK is attached behind a ``_create_rule`` -- a guard SQLAlchemy
+    evaluates only while emitting DDL, since a backend using a native enum type
+    must not also get the constraint. Alembic's check-constraint autogenerate
+    plugin (new in 1.19) skips rule-guarded constraints when reading metadata,
+    but reflection still finds them in the database, so it reports a constraint
+    that is present and correct on *both* sides as one to be dropped.
+
+    Collected from the metadata rather than hard-coded, so the exemption tracks
+    the models instead of becoming a stale literal.
+    """
+    return frozenset(
+        constraint.name
+        for table in models.Base.metadata.tables.values()
+        for constraint in table.constraints
+        if constraint.name and getattr(constraint, "_create_rule", None) is not None
+    )
+
+
 class TestMigrationMatchesModels:
     def test_no_drift_between_migration_and_models(self, postgres_engine: Engine) -> None:
         """The initial migration was hand-written; this is what keeps it honest.
 
         Autogenerate against the migrated database must find nothing to change.
         Any diff means the models and the migration have parted ways.
+
+        The one exemption is the enum-generated CHECK described in
+        :func:`_schema_type_check_constraints`, which autogenerate cannot see on
+        the metadata side. Nothing is lost by exempting it: that the constraint
+        exists *and fires* is asserted behaviourally by
+        :meth:`TestChunkRepository.test_section_must_be_a_known_kind`, which is
+        the stronger check anyway.
         """
+        exempt = _schema_type_check_constraints()
         with postgres_engine.connect() as connection:
             context = MigrationContext.configure(
                 connection, opts={"compare_type": True, "target_metadata": models.Base.metadata}
             )
             diff = compare_metadata(context, models.Base.metadata)
-        assert diff == [], f"models and migration have drifted: {diff}"
+
+        drift = [
+            entry
+            for entry in diff
+            if not (
+                isinstance(entry, tuple)
+                and len(entry) == 2
+                and entry[0] == "remove_constraint"
+                and getattr(entry[1], "name", None) in exempt
+            )
+        ]
+        assert drift == [], f"models and migration have drifted: {drift}"
+
+    def test_the_drift_exemption_stays_narrow(self) -> None:
+        """Guards the exemption above from quietly widening.
+
+        Reads the models only, so a failure points at a schema change rather
+        than at the database. If a second ``SchemaType``-generated constraint
+        appears, this fails so the exemption is a decision rather than a default.
+        """
+        assert _schema_type_check_constraints() == frozenset({"ck_chunk_section"})
 
     def test_status_enum_uses_lowercase_values(self, postgres_engine: Engine) -> None:
         """SQLAlchemy would otherwise store member names ('PROCESSING')."""
