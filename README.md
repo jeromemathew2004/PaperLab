@@ -1,15 +1,24 @@
 # PaperLab
 
-**A research-paper RAG platform built around an evaluation harness.**
+**An AI research platform for working with scientific literature — and for measuring
+whether it actually works.**
 
-Ask questions across a corpus of papers and get answers with inline citations — then
-measure whether the retrieval pipeline that produced them is actually any good, and
-prove it with reproducible numbers rather than vibes.
+Ingest a corpus of papers, ask questions across it and get answers with inline
+citations, generate literature reviews and paper comparisons, then prove the pipeline
+that produced them is any good with reproducible numbers rather than vibes.
 
-> **Status:** design complete, implementation in progress.
+Retrieval-augmented generation is the engine at the centre, not the product. Around it
+sit ingestion, retrieval, reranking, evaluation, literature synthesis, paper
+comparison, experiment tracking, and an agentic research layer — each a subsystem with
+its own interface, and each swappable and independently measurable.
+
+> **Status:** the engine is complete end to end — a PDF ingests, and a question
+> returns a cited answer. The platform layers above it (evaluation, synthesis,
+> comparison, experimentation, agents, API, frontend) are in progress; the
+> [subsystem table](#subsystems) says which is which.
 > Active development happens on the [`develop`](../../tree/develop) branch;
 > `main` tracks stable releases. See [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md)
-> on `develop` for what is built and what is next.
+> on `develop` for detail.
 
 ---
 
@@ -21,9 +30,15 @@ actually mattered, and by how much?* — usually goes unanswered, because answer
 requires ground truth, repeated runs, and a way to swap one component without
 rewriting the pipeline.
 
-PaperLab is built the other way round. Every swappable component sits behind an
-interface and registers itself under a config-file name, so a pipeline is defined by
-a YAML file rather than by code:
+That question is the reason this is a platform rather than a pipeline. Answering it
+needs a curated benchmark corpus, an evaluation harness, experiment tracking, and a
+way to reconfigure the engine without touching code — which is most of a research
+platform already. Once those exist, the same machinery supports the work researchers
+actually want (literature reviews, paper comparison, agentic multi-step research)
+rather than only question answering.
+
+So every swappable component sits behind an interface and registers itself under a
+config-file name, and a pipeline is defined by a YAML file rather than by code:
 
 ```yaml
 embedding_model: bge-small
@@ -39,6 +54,24 @@ comparing nDCG@10 between the two runs is a first-class operation — not a refa
 **Retrieval-strategy comparison is the thesis.** Dense, BM25, and hybrid (reciprocal
 rank fusion) are all built and all measured. Breadth elsewhere (how many embedding
 models, how many vector DBs) is deliberately minimal.
+
+## Subsystems
+
+Each is a separate module with its own interface, testable and measurable on its own.
+The check mark is the honest one — see the [roadmap](#roadmap) for what is not yet built.
+
+| Subsystem | Does | Built |
+|---|---|:--:|
+| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence | ✅ |
+| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface | ✅ |
+| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist | ✅ |
+| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint | ✅ |
+| **Generation** | Cited answers via a configurable pipeline strategy | ✅ |
+| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ⬜ |
+| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ⬜ |
+| **Paper comparison** | Structured side-by-side analysis, citation-backed | ⬜ |
+| **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
+| **Experimentation** | Config-defined runs with stored metrics, comparable across runs | ⬜ |
 
 ## What it does
 
@@ -170,16 +203,16 @@ excluded from the default run.
 
 ## Roadmap
 
+Subsystem status is in the [table above](#subsystems); this is how the platform gets
+surfaced to a user.
+
 - [x] Architecture, design docs, and ADRs
-- [x] Core engine — ingestion, chunking, embeddings, vector store
-- [x] Retrieval (dense / BM25 / hybrid) and cross-encoder reranking
-- [x] LLM providers — Ollama, plus any OpenAI-compatible endpoint
-- [x] Cited generation and the `linear` pipeline strategy (`RAGEngine.ask()`)
-- [ ] Agent layer and the `agentic` pipeline strategy
+- [x] **Engine complete end to end** — a PDF ingests, a question returns a cited answer
+- [ ] `rag` CLI — the developer interface to every subsystem
 - [ ] REST API and async job queue
-- [ ] Benchmark dataset and evaluation harness
-- [ ] Experiment tracking and pipeline builder
-- [ ] Frontend
+- [ ] Benchmark corpus, evaluation harness, and experiment tracking
+- [ ] Agentic research layer
+- [ ] Web frontend
 - [ ] One-command Docker Compose deployment
 - [ ] *Post-MVP:* cloud deployment, semantic chunking, additional providers
 
