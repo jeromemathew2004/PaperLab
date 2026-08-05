@@ -67,6 +67,7 @@ The check mark is the honest one — see the [roadmap](#roadmap) for what is not
 | **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist | ✅ |
 | **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint | ✅ |
 | **Generation** | Cited answers via a configurable pipeline strategy | ✅ |
+| **`rag` CLI** | One entry point over every subsystem; `ingest` and `ask` today | ✅ |
 | **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ⬜ |
 | **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ⬜ |
 | **Paper comparison** | Structured side-by-side analysis, citation-backed | ⬜ |
@@ -201,6 +202,38 @@ exports of `uv.lock`, regenerated with `uv export` rather than edited by hand �
 Tests that download model weights or call a live service are marked `integration` and
 excluded from the default run.
 
+## Using it
+
+`rag` is the developer interface to every subsystem. Commands delegate to the same
+services the REST API will call, so there is one implementation of the platform's
+behaviour rather than one per surface.
+
+```bash
+rag ingest datasets/papers          # a PDF, or a directory searched recursively
+rag ask "How does self-attention handle long-range dependencies?" --timing
+```
+
+`rag ask` prints the answer, then the passage behind each citation — page, section
+and source paper — because an answer whose citations you cannot inspect is the thing
+this platform exists to stop people trusting. `--show-prompt` prints the exact prompt
+the model received.
+
+Configuration is environment variables or flags, with flags winning:
+
+| Variable | Default | What it is |
+|---|---|---|
+| `PAPERS_DIR` | `datasets/papers` | Source PDFs. Git-ignored. |
+| `CHROMA_DIR` | `data/chroma` | Vector index. Git-ignored, like everything under `data/`. |
+| `DATABASE_URL` | local Postgres | Paper and chunk records. Required by `rag ingest`. |
+| `EMBEDDING_MODEL` | `bge-small` | Must match what the index was built with. |
+| `LLM_MODEL` | `llama3.2:3b` | Any model your provider serves. |
+
+Both directories are created on first run. Ingestion needs PostgreSQL and Ollama;
+`rag ask` needs the index and Ollama, but no database.
+
+Planned commands — `papers`, `stats`, `evaluate`, `compare`, `review`, `benchmark` —
+each land as one module plus one registry entry, without touching existing commands.
+
 ## Roadmap
 
 Subsystem status is in the [table above](#subsystems); this is how the platform gets
@@ -208,7 +241,7 @@ surfaced to a user.
 
 - [x] Architecture, design docs, and ADRs
 - [x] **Engine complete end to end** — a PDF ingests, a question returns a cited answer
-- [ ] `rag` CLI — the developer interface to every subsystem
+- [x] `rag` CLI — `ingest` and `ask` ship; the other subsystems' commands follow them
 - [ ] REST API and async job queue
 - [ ] Benchmark corpus, evaluation harness, and experiment tracking
 - [ ] Agentic research layer
