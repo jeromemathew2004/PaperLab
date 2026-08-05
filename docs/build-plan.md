@@ -116,24 +116,35 @@ Autouse is kept, because a database test that forgets to ask for cleaning does
 not fail, it contaminates the next one. Verified both directions: the LLM tests
 now run without a database, and all 21 `postgres`-marked tests still demand one.
 
-**Partly verified locally.** Ollama is now installed on the development machine,
-with **no models pulled**. That is enough to have verified the failure path
-against a real daemon rather than a fake: `OllamaProvider().validate()` returns
-`LLMUnavailableError: Ollama model 'llama3.2:3b' is not installed. Pull it with
-'ollama pull llama3.2:3b'`, from a genuine 404, and
-`test_a_model_that_was_never_pulled_is_reported_as_such` passes.
+✅ **Verified locally against a real model.** Ollama is installed on the
+development machine with `llama3.2:3b` pulled, and all **11 LLM integration
+tests pass** (`uv run pytest tests/integration/test_llm.py`, ~24s). Day 11 is
+proven, not merely written. What that run establishes beyond the unit suite:
 
-The other 10 need a pulled model and remain unrun. Run
-`uv run pytest -m integration -k llm` after `ollama pull llama3.2:3b` before
-trusting any claim about generation *quality* or about temperature-0
-reproducibility; the 78 unit tests prove the wiring, not the model. The last
-class is the one that would justify ADR-0009 empirically: Ollama also serves an
-OpenAI-compatible endpoint at `/v1`, so `OpenAICompatibleProvider` is pointed at
-the same daemon and must produce the same answer — the ADR's central claim,
-testable for free and without a key.
+- The missing-model path is real, not faked: with no model pulled,
+  `validate()` raised `LLMUnavailableError: Ollama model 'llama3.2:3b' is not
+  installed. Pull it with 'ollama pull llama3.2:3b'` from a genuine 404.
+- `llama3.2:3b` reports `['completion', 'tools']`, so the capability probe reads
+  a real list. The Day-14 orchestrator can take the tool-calling branch on the
+  default local model.
+- A 3B model honours a Pydantic schema through `structured()` — the assumption
+  ADR-0010's supervisor routing and retrieval grading rest on.
+- Temperature 0 is genuinely reproducible: the same prompt twice returned
+  byte-identical text. Every LLM-judged metric in `PRD.md` §12 depends on this.
+- **ADR-0009's central claim holds empirically.** Ollama also serves an
+  OpenAI-compatible endpoint at `/v1`, so `OpenAICompatibleProvider` was pointed
+  at the *same daemon and model* and answered identically — completion,
+  streaming and structured output — with no API key. One class, any compatible
+  endpoint, a config edit rather than a code change.
 
-The 8 reranking and 9 embedding integration tests likewise remain unrun (~2GB of
-weights), though they are at least *runnable* now.
+One test defect surfaced and was fixed: the streaming test asked `QUESTION`
+("answer with the city name only"), the model obeyed and streamed a single
+token, so `len(deltas) > 1` failed. The mechanism was fine — the prompt made the
+assertion untestable. It now asks for something that cannot come back as one
+delta.
+
+The 8 reranking and 9 embedding integration tests remain unrun (~2GB of weights
+each), though they are at least *runnable* now that the conftest defect is fixed.
 
 **Next up:** Day 12 — `prompts/*.yaml` loader, the `linear` pipeline strategy as
 a LangGraph graph, the `Answer` dataclass, and the `RAGEngine` facade. What is in
@@ -273,8 +284,9 @@ that download model weights or call a live LLM. Both sets are also marked
   prompt — that is also what keeps retrieved chunk text (untrusted data,
   `PRD.md` §13) out of the instruction slot. `stream` validates before returning
   its iterator, so a bad call fails at the call site rather than inside an
-  endpoint already streaming. 78 unit tests + 11 integration (unrun — see
-  "Current position").
+  endpoint already streaming. 78 unit tests + 11 integration, **all green
+  against a real `llama3.2:3b`** — see "Current position" for what that run
+  proved that the unit suite could not.
 
 ### Not yet started
 

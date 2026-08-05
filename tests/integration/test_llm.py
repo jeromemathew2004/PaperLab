@@ -83,10 +83,13 @@ class TestGeneration:
         assert answer.strip()
 
     def test_streaming_delivers_the_answer_in_pieces(self, provider: OllamaProvider) -> None:
-        deltas = list(provider.stream(QUESTION))
+        """Deliberately not asked with ``QUESTION``: the model obeys "city name
+        only" and answers in a single token, so that prompt would assert nothing
+        about streaming. Seven weekdays cannot come back as one delta."""
+        deltas = list(provider.stream("List the seven days of the week, comma separated."))
         assert len(deltas) > 1
         assert "" not in deltas
-        assert "paris" in "".join(deltas).lower()
+        assert "monday" in "".join(deltas).lower()
 
     def test_structured_output_parses_into_the_schema(self, provider: OllamaProvider) -> None:
         """The supervisor's routing and the retrieval agent's grade both rest on
@@ -105,6 +108,14 @@ class TestReproducibility:
         assert provider.complete(prompt) == provider.complete(prompt)
 
 
+@pytest.fixture(scope="module")
+def compatible() -> OpenAICompatibleProvider:
+    """The same daemon, reached over the OpenAI protocol instead of Ollama's own."""
+    instance = OpenAICompatibleProvider(DEFAULT_OLLAMA_MODEL, base_url=OPENAI_COMPATIBLE_URL)
+    instance.validate()
+    return instance
+
+
 class TestOpenAICompatibleAgainstOllama:
     """ADR-0009's claim, tested against the one compatible endpoint that is free.
 
@@ -113,15 +124,6 @@ class TestOpenAICompatibleAgainstOllama:
     placeholder credential works -- without it the client would refuse to
     construct and every test here would fail before reaching the model.
     """
-
-    @pytest.fixture(scope="class")
-    def compatible(self) -> OpenAICompatibleProvider:
-        instance = OpenAICompatibleProvider(
-            DEFAULT_OLLAMA_MODEL,
-            base_url=OPENAI_COMPATIBLE_URL,
-        )
-        instance.validate()
-        return instance
 
     def test_the_same_model_answers_through_the_other_provider(
         self, compatible: OpenAICompatibleProvider
