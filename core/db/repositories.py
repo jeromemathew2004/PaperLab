@@ -1,4 +1,4 @@
-"""Data access for papers, chunks, and index versions.
+"""Data access for papers, chunks, index versions, and background jobs.
 
 Each repository wraps a :class:`~sqlalchemy.orm.Session` and speaks in domain
 objects at its boundary -- a :class:`core.parser.document.Document` goes in, a
@@ -19,15 +19,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from core.chunking.chunk import Chunk
 from core.db import models
 from core.parser.document import Document
 
-__all__ = ["ChunkRepository", "IndexVersionRepository", "PaperRepository"]
+__all__ = ["ChunkRepository", "IndexVersionRepository", "JobRepository", "PaperRepository"]
 
 
 class PaperRepository:
@@ -47,6 +48,29 @@ class PaperRepository:
     def get(self, paper_id: uuid.UUID) -> models.Paper | None:
         """Return a paper by id, or ``None``."""
         return self._session.get(models.Paper, paper_id)
+
+    def list(self, *, limit: int = 20, offset: int = 0) -> list[models.Paper]:
+        """Return a page of papers, newest first.
+
+        Newest first because the list is a working view of a corpus being built
+        up, and the paper someone just uploaded is the one they are looking for.
+        Ordered by ``created_at`` *and* ``id`` so the ordering is total: two
+        papers ingested in the same batch can share a timestamp, and a
+        non-deterministic tiebreak would let a row appear on two pages or on
+        neither.
+        """
+        return list(
+            self._session.scalars(
+                select(models.Paper)
+                .order_by(models.Paper.created_at.desc(), models.Paper.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+
+    def count(self) -> int:
+        """Return how many papers exist, for a paginated response's total."""
+        return self._session.scalar(select(func.count()).select_from(models.Paper)) or 0
 
     def create(self, document: Document, *, storage_path: str) -> models.Paper:
         """Insert a paper from a parsed document.
@@ -139,19 +163,42 @@ class ChunkRepository:
         self._session.flush()
         return len(chunks)
 
-    def list_for_paper(self, paper_id: uuid.UUID) -> list[models.Chunk]:
-        """Return a paper's chunks in reading order."""
-        return list(
-            self._session.scalars(
-                select(models.Chunk)
-                .where(models.Chunk.paper_id == paper_id)
-                .order_by(models.Chunk.chunk_index)
-            )
+    def list_for_paper(
+        self,
+        paper_id: uuid.UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[models.Chunk]:
+        """Return a paper's chunks in reading order.
+
+        Args:
+            paper_id: Owning paper.
+            limit: Maximum chunks to return. ``None`` returns all of them, which
+                is what the ingestion path wants; the API always passes a page
+                size, because a 200-page paper is thousands of chunks.
+            offset: Chunks to skip.
+        """
+        statement = (
+            select(models.Chunk)
+            .where(models.Chunk.paper_id == paper_id)
+            .order_by(models.Chunk.chunk_index)
+            .offset(offset)
         )
+        if limit is not None:
+            statement = statement.limit(limit)
+        return list(self._session.scalars(statement))
 
     def count_for_paper(self, paper_id: uuid.UUID) -> int:
         """Return how many chunks a paper has stored."""
-        return len(self.list_for_paper(paper_id))
+        return (
+            self._session.scalar(
+                select(func.count())
+                .select_from(models.Chunk)
+                .where(models.Chunk.paper_id == paper_id)
+            )
+            or 0
+        )
 
 
 class IndexVersionRepository:
@@ -195,3 +242,75 @@ class IndexVersionRepository:
         self._session.add(index_version)
         self._session.flush()
         return index_version
+
+
+class JobRepository:
+    """Reads and writes ``job`` rows.
+
+    Deliberately outside :class:`~core.db.unit_of_work.UnitOfWork`. That type
+    bundles the repositories that must *commit together*, and a job never does:
+    it is written when work is enqueued, and updated by a worker in a different
+    process after that work has already committed. Putting it in the unit of
+    work would suggest a transaction boundary that does not exist.
+    """
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def get(self, job_id: uuid.UUID) -> models.Job | None:
+        """Return a job by id, or ``None``."""
+        return self._session.get(models.Job, job_id)
+
+    def create(
+        self, job_type: models.JobType, *, detail: dict[str, str] | None = None
+    ) -> models.Job:
+        """Insert a queued job.
+
+        Written *before* the work is enqueued, so a client always has an id to
+        poll. The reverse order has a window in which a worker could start --
+        and finish -- a job with no row to record it against.
+        """
+        job = models.Job(
+            type=job_type,
+            status=models.JobStatus.QUEUED,
+            detail=dict(detail or {}),
+        )
+        self._session.add(job)
+        self._session.flush()
+        return job
+
+    def mark_running(self, job_id: uuid.UUID) -> models.Job | None:
+        """Move a job to ``running``. Returns ``None`` if the id is unknown."""
+        return self._transition(job_id, models.JobStatus.RUNNING)
+
+    def mark_succeeded(
+        self, job_id: uuid.UUID, *, result_ref: str | None = None
+    ) -> models.Job | None:
+        """Move a job to ``succeeded``, recording what it produced."""
+        return self._transition(job_id, models.JobStatus.SUCCEEDED, result_ref=result_ref)
+
+    def mark_failed(self, job_id: uuid.UUID, *, error: str) -> models.Job | None:
+        """Move a job to ``failed``, recording why."""
+        return self._transition(job_id, models.JobStatus.FAILED, error=error)
+
+    def _transition(
+        self,
+        job_id: uuid.UUID,
+        status: models.JobStatus,
+        *,
+        result_ref: str | None = None,
+        error: str | None = None,
+    ) -> models.Job | None:
+        """Apply a status change, stamping ``completed_at`` on terminal ones."""
+        job = self.get(job_id)
+        if job is None:
+            return None
+        job.status = status
+        if result_ref is not None:
+            job.result_ref = result_ref
+        if error is not None:
+            job.error = error
+        if status in (models.JobStatus.SUCCEEDED, models.JobStatus.FAILED):
+            job.completed_at = datetime.now(UTC)
+        self._session.flush()
+        return job

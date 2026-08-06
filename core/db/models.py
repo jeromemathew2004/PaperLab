@@ -8,10 +8,11 @@ portable schema against SQLite, and the real schema is exercised by the
 ``integration``-marked tests against a live Postgres (see ``tests/integration/``
 and the CI workflow).
 
-Only the three tables the ingestion path needs exist yet. ``Citation``,
-``SearchLog``, ``PipelineConfiguration``, ``Experiment``, ``Evaluation``,
-``Dataset``, ``PromptTemplate`` and ``Job`` are specified in
-``system_design_document.md`` §8 and arrive with the features that use them.
+Four tables exist: the three the ingestion path needs, plus ``Job``, which
+arrived with the API's asynchronous upload. ``Citation``, ``SearchLog``,
+``PipelineConfiguration``, ``Experiment``, ``Evaluation``, ``Dataset`` and
+``PromptTemplate`` are specified in ``system_design_document.md`` §8 and arrive
+with the features that use them.
 """
 
 from __future__ import annotations
@@ -37,7 +38,16 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from core.parser.document import SectionKind
 
-__all__ = ["Base", "Chunk", "IndexVersion", "Paper", "PaperStatus"]
+__all__ = [
+    "Base",
+    "Chunk",
+    "IndexVersion",
+    "Job",
+    "JobStatus",
+    "JobType",
+    "Paper",
+    "PaperStatus",
+]
 
 _CHECKSUM_LENGTH = 64
 """SHA-256 hex digest length. Fixed-width, so the column is ``CHAR``-like rather
@@ -202,3 +212,73 @@ class IndexVersion(Base):
     dimension: Mapped[int] = mapped_column(Integer)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class JobType(StrEnum):
+    """What a background job is doing (``system_design_document.md`` §8).
+
+    Every long-running operation in the platform is one of these. They are
+    declared together rather than per-feature because the ``Job`` row is
+    deliberately generic: one table, one polling endpoint, one status vocabulary
+    for ingestion, reindexing, experiments, literature reviews and evaluation
+    runs. A second job mechanism per feature would mean a second polling
+    contract per feature.
+    """
+
+    INGEST = "ingest"
+    REINDEX = "reindex"
+    EXPERIMENT = "experiment"
+    LITERATURE_REVIEW = "literature_review"
+    EVALUATE = "evaluate"
+
+
+class JobStatus(StrEnum):
+    """Where a background job has got to."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class Job(Base):
+    """One unit of asynchronous work, tracked independently of the queue.
+
+    The row is the source of truth, not the RQ job. A queue entry is transient
+    -- Redis is a cache that can be flushed, and a finished RQ job expires -- so
+    a client polling ``GET /v1/jobs/{id}`` after a restart must still be told
+    what happened. Redis carries the *work*; Postgres carries the *record*.
+
+    ``result_ref`` is a reference rather than a payload: an ingest job resolves
+    to a paper id, an experiment to an experiment id. Storing the result itself
+    would duplicate a row that already exists somewhere better, and would make
+    this table grow with data nothing queries it for.
+    """
+
+    __tablename__ = "job"
+    __table_args__ = (Index("ix_job_type_status", "type", "status"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+
+    type: Mapped[JobType] = mapped_column(
+        SAEnum(JobType, name="job_type", values_callable=_enum_values),
+        index=True,
+    )
+    status: Mapped[JobStatus] = mapped_column(
+        SAEnum(JobStatus, name="job_status", values_callable=_enum_values),
+        default=JobStatus.QUEUED,
+        index=True,
+    )
+
+    result_ref: Mapped[str | None] = mapped_column(Text)
+    """Identifier of what the job produced, once it has succeeded."""
+
+    error: Mapped[str | None] = mapped_column(Text)
+    """Why it failed, in words a caller can act on. ``None`` while it has not."""
+
+    detail: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict)
+    """What the job was asked to do -- the filename uploaded, the config run.
+    Flat strings, like every other JSONB column here, so it stays comparable."""
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

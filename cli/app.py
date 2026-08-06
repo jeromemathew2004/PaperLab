@@ -24,6 +24,7 @@ __all__ = ["COMMAND_MODULES", "build_app", "main"]
 COMMAND_MODULES = (
     "ingest",
     "ask",
+    "worker",
 )
 """Command modules under ``cli.commands``, in the order they appear in ``--help``.
 

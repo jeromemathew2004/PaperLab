@@ -170,7 +170,13 @@ class FakeChunkRepository(ChunkRepository):
         self.by_paper[paper_id] = list(chunks)
         return len(chunks)
 
-    def list_for_paper(self, paper_id: uuid.UUID) -> list[models.Chunk]:  # pragma: no cover
+    def list_for_paper(  # pragma: no cover
+        self,
+        paper_id: uuid.UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[models.Chunk]:
         raise NotImplementedError("Not needed by the ingestion path.")
 
     def count_for_paper(self, paper_id: uuid.UUID) -> int:

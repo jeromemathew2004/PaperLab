@@ -75,7 +75,77 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 14 — the supervisor, the research orchestrator, and
+**Last completed:** Days 15-16 — the FastAPI layer. `api/` in the conventional
+shape (`routers/`, `schemas/`, `middleware/`, `exceptions/`, `services/`,
+`dependencies.py`, `config.py`), the `Job` table and migration `0002_job`,
+`core/jobs.py` + `core/tasks.py` on Redis/RQ, and `rag worker`. 82 more tests;
+**784 green**, 121 files type-checked.
+
+Endpoints: `GET /v1/health`, `/v1/ready`, `/v1/config`;
+`POST /v1/papers/upload` (202 + job id), `GET /v1/papers`, `/v1/papers/{id}`,
+`/v1/papers/{id}/chunks`, `DELETE /v1/papers/{id}`; `POST /v1/query` (JSON or
+SSE); `GET /v1/jobs/{id}`. `POST /v1/papers/{id}/reindex` from
+`system_design_document.md` §7 is **not** built — it needs the re-embedding path
+an embedding-model switch implies, and nothing calls it yet.
+
+⚠️ **Checkpoint partially verified.** Against the live services on this machine:
+`/v1/health` answers without a key, `/v1/papers` is 401 without one and 200 with
+it, `/v1/ready` correctly reports `queue: ok` and the database unavailable,
+`/v1/config` lists both pipeline strategies, and `POST /v1/query` returns a real
+answer through a real `llama3.2:3b` and a real Chroma index — the deterministic
+refusal, correctly, because nothing is indexed yet. **Redis and Ollama are
+reachable; PostgreSQL is listening but rejects the configured credentials, so
+the upload → job → worker → index → cited-answer path is still unrun.** That is
+the same blocker `rag ingest` has had since the CLI landed, and it is the only
+thing between here and the full checkpoint.
+
+Decisions worth not re-litigating:
+
+- **`api/` owns HTTP and nothing else.** Every router resolves its dependencies
+  through `core/services.py`, the composition root the CLI already uses, so
+  there is one implementation of the platform's behaviour rather than one per
+  surface. `api/services/` holds only what exists *because* the request arrived
+  over HTTP — writing an `UploadFile` to disk, framing SSE events — never what
+  happens to a paper afterwards.
+- **An upload is stored under its checksum, never its filename.** An uploaded
+  name is attacker-controlled (`../../etc/x`, a Windows device name, 4000
+  characters); deriving the path from the SHA-256 removes every one of those
+  questions at once and makes storage naturally deduplicated. The original name
+  is recorded on the job. The size limit is enforced *while reading*, because
+  `UploadFile` does not know its length in advance and `Content-Length` is a
+  claim, not a fact — and a rejected upload leaves nothing on disk, since one
+  that consumed storage anyway is a denial-of-service primitive.
+- **Auth is middleware, not a dependency.** A dependency has to be remembered on
+  each new route, and forgetting produces an unauthenticated endpoint that looks
+  exactly like an authenticated one. Middleware inverts the default: a new route
+  is protected, and exempting one is a deliberate edit. Health and the docs are
+  the only exemptions — a probe that needs a secret fails during exactly the
+  incident it exists to detect.
+- **Rate limiting applies only to LLM-calling routes**, outside the auth
+  middleware so an unauthenticated flood is refused by the cheap counter. Fixed
+  window, in process memory, per the pre-agreed triage order; its two known
+  weaknesses (the window boundary, and per-worker rather than per-cluster
+  counting) are recorded in the module rather than left to be discovered.
+- **The job row is written before the work is enqueued.** Redis is a cache that
+  can be flushed and a finished RQ job expires, so Postgres is the record and
+  Redis carries the work. The reverse order also has a window in which a fast
+  worker finishes a job that has no row to record it against.
+- **Streaming re-slices one answer rather than running a second pipeline.** A
+  streamed answer and a non-streamed one are then identical — same passages,
+  same prompt, same text — which is what stops the evaluation harness measuring
+  one thing while users receive another. Citations cannot stream (a marker
+  resolves only once written), so they arrive in a terminal `done` event, and a
+  failure after the 200 has been sent becomes an `error` event rather than a
+  status code that can no longer be corrected.
+- **Delete removes the vectors first, then the row.** The reverse leaves
+  passages retrieval still finds attributed to a paper that no longer exists —
+  invisibly wrong. This order leaves a paper whose vectors are gone, which reads
+  as "nothing found": visibly wrong, and repairable by re-ingesting.
+- **An unreachable database is a 503, not a 500** — found by running the server
+  against a Postgres that refused the password. It is not a bug in this process,
+  and the driver's message (host, port, user) is deliberately not returned.
+
+**Previously (Day 14):** the supervisor, the research orchestrator, and
 `agentic` registered alongside `linear`. `core/trace.py`, `Answer.trace`,
 `AgenticPipeline`, `core/services.py` building either strategy, and
 `rag ask --pipeline agentic --trace`. 706 tests green.
@@ -377,16 +447,11 @@ half-working. `rag ingest` needs PostgreSQL and has **not been run end to end**;
 `rag ask` is verified against an empty index and returns the deterministic
 refusal correctly.
 
-**Next up:** Days 15-16 — the FastAPI layer: health/ready, papers
-upload (async via RQ+Redis) / list / get / chunks / delete, `POST /v1/query`
-with SSE streaming, `GET /v1/jobs/{id}`, API-key auth and rate limiting on
-LLM-calling routes. `api/` follows the conventional FastAPI shape internally
-(`routers/`, `schemas/`, `middleware/`, `exceptions/`, `services/`,
-`dependencies.py`, `config.py`) and stays a thin HTTP surface: every request
-delegates to `core/services.py`, which is why the CLI and the API cannot
-diverge. What is in place for it: the composition root already returns finished
-services, both pipeline strategies resolve from one setting, and the `Answer`
-already carries everything a response needs.
+**Next up:** finish the Days 15-16 checkpoint — working PostgreSQL credentials,
+`alembic upgrade head` (which now includes `0002_job`), `rag worker` in one
+terminal and the API in another, then upload a real PDF and ask a question about
+it. After that, Day 17 — literature review via the research crew, which is
+configuration of the Day-14 orchestrator rather than new machinery.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -406,7 +471,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 706 tests passing (57 integration tests deselected), 113 files
+commit: 784 tests passing (57 integration tests deselected), 121 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -428,6 +493,21 @@ uv run pytest -m postgres
 `-m postgres` selects the 21 tests that need a database and leaves out the 36
 that download model weights or call a live LLM. Both sets are also marked
 `integration`, so neither runs by default.
+
+### Running the platform
+
+Three processes, and the API is useless without the third — an upload returns a
+job id and nothing happens until a worker takes it:
+
+```bash
+export DATABASE_URL=postgresql+psycopg://user:pass@localhost:5432/research_rag
+export REDIS_URL=redis://localhost:6379/0
+export API_KEY=local-dev-key          # unset disables auth, and says so at startup
+
+uv run alembic upgrade head           # includes 0002_job
+uv run uvicorn api.main:app --reload  # http://127.0.0.1:8000/docs
+uv run rag worker                     # in a second terminal
+```
 
 ### Done
 
@@ -533,10 +613,18 @@ that download model weights or call a live LLM. Both sets are also marked
   `pipeline` setting. Two prompt files: `supervisor`, `research_plan`. 88 more
   unit tests.
 
+- **Days 15-16** — `api/`: the FastAPI layer in the conventional shape, API-key
+  auth middleware, a fixed-window rate limit on LLM routes, one error envelope,
+  health/ready/config, the papers resource, `POST /v1/query` with SSE, and
+  `GET /v1/jobs/{id}`. Plus the `Job` table + migration `0002_job`,
+  `core/jobs.py` (Redis/RQ) and `core/tasks.py` (what the worker runs), and
+  `rag worker`. 82 tests, every external dependency stubbed.
+
 ### Not yet started
 
-Everything from Day 15 onward. No API, frontend, or evaluation code exists yet —
-those directories are scaffolded with docstring-only `__init__.py` files.
+Everything from Day 17 onward. No literature review, comparison, evaluation or
+frontend code exists yet — those directories are scaffolded with docstring-only
+`__init__.py` files.
 
 ---
 
@@ -621,10 +709,12 @@ component ships one or two implementations behind a clean interface.
 
 ### Week 3 — API, literature review, comparison, evaluation, experiments
 
-- **Days 15-16** FastAPI skeleton — health/ready, papers upload (async via
-  RQ+Redis)/list/get/chunks/delete, `POST /v1/query` with SSE streaming, API-key
-  auth, rate limiting on LLM routes.
-  **Checkpoint:** upload a paper and get a cited answer through the real API.
+- **Days 15-16** ✅ FastAPI — health/ready/config, papers upload (async via
+  RQ+Redis)/list/get/chunks/delete, `POST /v1/query` with SSE streaming,
+  `GET /v1/jobs/{id}`, API-key auth, rate limiting on LLM routes.
+  **Checkpoint partly met:** every route is exercised live except the ones
+  needing PostgreSQL — see "Current position". `POST /v1/papers/{id}/reindex`
+  is deliberately not built.
 - **Day 17** Literature review via the research crew (planner → parallel
   per-paper researchers → synthesis → critique, producing summaries, common
   findings, contradictions, methodology comparison, citations) +
