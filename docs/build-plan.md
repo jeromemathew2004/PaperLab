@@ -113,23 +113,54 @@ Redis and Ollama running, and two real papers (*Attention Is All You Need*,
   `supported=false` with one unsupported claim. Every Day 13-14 decision is
   visible in that trace and behaving as designed.
 
-Three honest caveats from that run, all quality rather than plumbing, and all
-Day 20-21 measurement material rather than bugs:
+Three findings from that run, each traced to its actual cause rather than
+attributed to "the small model" by default. Only one of the three is the model.
 
-1. **Metadata extraction is uneven on real PDFs.** BERT came out perfect (title,
-   four authors, year 2019). The Attention paper came out with `title: null`,
-   `authors: []` and `year: 2014` — the year wrong, probably lifted from a
-   reference. The null title is the heuristic declining to guess, which is the
-   documented and correct behaviour; the wrong year is not.
-2. **A 3B planner paraphrases instead of decomposing.** It split "what is masked
-   language modelling?" into *masked language modeling* / *language model
-   masking* / *masked language models* — three searches for one question, at
-   three times the cost. `_clean_tasks` drops exact repeats, not reorderings.
-   ADR-0009 makes pointing the planner at a larger model a config change; that is
-   the fix, not more prompt text.
-3. **The 3B model misread a table.** It attributed the convolutional-layer
-   complexity to self-attention. The citation was right; the reading was not —
-   precisely what Faithfulness scoring exists to catch.
+1. **Metadata extraction is a heuristic bug, not a model limit** — no LLM touches
+   it. BERT parsed perfectly; the Attention paper did not, for two reasons that
+   were both confirmed by inspection:
+   - Its embedded PDF metadata is *entirely empty* (`/Title` and `/Author` are
+     `''`), so there is nothing to read there.
+   - The title **is** in the text layer, at line 3 of page 1 — but lines 0-2 are
+     Google's "permission to reproduce" banner, which the title heuristic meets
+     first.
+   - `_year` (`core/parser/metadata.py:190`) returns the **first** year matching
+     on page 1. That page contains 2014, 2017 *and* 2023; it returns 2014, and
+     the paper is 2017. First-match-wins is the defect.
+
+   Fixes are ours: skip publisher boilerplate before looking for a title, and
+   choose the year nearest a venue or submission pattern rather than the first
+   one seen.
+
+2. **The planner paraphrasing is mostly the model, partly us.** It split "what is
+   masked language modelling?" into *masked language modeling* / *language model
+   masking* / *masked language models* — three searches for one question.
+   `prompts/research_plan.yaml` explicitly says to split only where a question
+   has genuinely separate parts and that returning it unchanged is right for
+   most questions; a 3B model does not hold that instruction. But `_clean_tasks`
+   also only drops *exact* repeats, so near-duplicates survive a check that a
+   case-folded, token-sorted comparison would catch regardless of model.
+
+3. **The complexity answer was a retrieval failure, not a misread table.**
+   Corrected after checking rather than assumed:
+   - Table 1 extracts from the PDF **cleanly** — correct rows, correct columns.
+   - It lands inside chunk 21, whose opening is about learned embeddings and the
+     softmax. That chunk's single vector therefore represents *that*, not the
+     table.
+   - So the table chunk was **not retrieved**: the five passages in the prompt
+     were pages 6, 6, 7, 7 and 2, and none contained it.
+   - The model answered anyway, from memorised knowledge, producing
+     `O(k · n · d + n · d²)` — a blend of the convolutional and recurrent rows it
+     was never shown. `prompts/qa.yaml` explicitly forbids that: *"If they do not
+     answer the question, say so plainly and stop. Do not fall back on prior
+     knowledge."*
+
+   The model's share is failing to decline, which is a real 3B instruction-
+   following limit. The larger share is ours: **a table buried inside a chunk
+   about something else is invisible to dense retrieval.** That is a chunking
+   question (tables may deserve their own chunks) and an argument for the hybrid
+   retriever, since BM25 would match `O(n2 · d)` lexically where an embedder
+   cannot. Both are exactly what the Day 19-21 benchmark is for.
 
 **Two configuration defects were found and fixed in the process** — see the
 `.env` note below.
