@@ -887,7 +887,10 @@ Job
 - id
 - type (ingest / reindex / experiment / literature_review / evaluate)
 - status
-- result_ref
+- result_ref — pointer to an entity the job produced (a paper id, an experiment id)
+- result (JSONB, nullable) — a *document* the job produced, for outputs with no entity of their own: literature reviews, comparisons, evaluation reports, benchmark summaries. A self-describing envelope: `schema_version`, `type`, `payload`, `metadata`, so a stored document is readable without the code that wrote it. A table per feature would be a migration per feature for rows only the producing job reads; promotable to its own table if reviews later become first-class entities with their own lifecycle (sharing, editing, history).
+- error
+- detail (JSONB) — what the job was asked to do
 - created_at
 - completed_at
 

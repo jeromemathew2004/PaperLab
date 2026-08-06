@@ -12,11 +12,11 @@ sit ingestion, retrieval, reranking, evaluation, literature synthesis, paper
 comparison, experiment tracking, and an agentic research layer — each a subsystem with
 its own interface, and each swappable and independently measurable.
 
-> **Status:** the engine and the REST API are complete end to end — a PDF uploads,
-> a worker indexes it, and a question returns a cited answer, through both the
-> deterministic and the agentic pipeline. The layers above (evaluation, synthesis,
-> comparison, experimentation, frontend) are in progress; the
-> [subsystem table](#subsystems) says which is which.
+> **Status:** the engine, the REST API and the research layer are complete end to
+> end — a PDF uploads, a worker indexes it, and a question returns a cited answer
+> through either the deterministic or the agentic pipeline; multi-paper literature
+> reviews run as background jobs. Evaluation, comparison, experimentation and the
+> frontend are in progress; the [subsystem table](#subsystems) says which is which.
 > Active development happens on the [`develop`](../../tree/develop) branch;
 > `main` tracks stable releases. See [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md)
 > on `develop` for detail.
@@ -71,7 +71,7 @@ The check mark is the honest one — see the [roadmap](#roadmap) for what is not
 | **`rag` CLI** | One entry point over every subsystem; `ingest`, `ask`, `worker` today | ✅ |
 | **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ✅ |
 | **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming | ✅ |
-| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ⬜ |
+| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ✅ |
 | **Paper comparison** | Structured side-by-side analysis, citation-backed | ⬜ |
 | **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
 | **Experimentation** | Config-defined runs with stored metrics, comparable across runs | ⬜ |
@@ -238,7 +238,8 @@ default. The ones you are most likely to change:
 | `CHROMA_DIR` | `data/chroma` | Vector index. Git-ignored, like everything under `data/`. |
 | `EMBEDDING_MODEL` | `bge-small` | Must match what the index was built with. |
 | `RETRIEVER` | `dense` | `dense`, `bm25` or `hybrid`. Hybrid needs PostgreSQL. |
-| `LLM_MODEL` | `llama3.2:3b` | Any model your provider serves. |
+| `LLM_PROVIDER` | `ollama` | `ollama`, `gemini`, `openrouter`, `groq`, or `openai_compatible`. |
+| `LLM_MODEL` | provider default | Unset uses that provider's verified free-tier model. |
 | `PIPELINE` | `linear` | `linear` or `agentic` — the two selectable strategies. |
 
 Both directories are created on first run. Ingestion needs PostgreSQL and Ollama;
@@ -254,13 +255,17 @@ surfaced to a user.
 
 - [x] Architecture, design docs, and ADRs
 - [x] **Engine complete end to end** — a PDF ingests, a question returns a cited answer
-- [x] `rag` CLI — `ingest` and `ask` ship; the other subsystems' commands follow them
-- [ ] REST API and async job queue
+- [x] `rag` CLI — `ingest`, `ask` and `worker` ship; the rest follow them
+- [x] **REST API and async job queue** — upload, poll, query with SSE streaming
+- [x] **Agentic research layer** — supervisor, orchestrator, self-correcting retrieval
+- [x] **Literature synthesis** — multi-paper reviews as a background job
+- [x] **Provider-agnostic inference** — Ollama, Gemini, OpenRouter, Groq, or any
+      OpenAI-compatible endpoint, with a fallback chain across free tiers
+- [ ] Paper comparison
 - [ ] Benchmark corpus, evaluation harness, and experiment tracking
-- [ ] Agentic research layer
 - [ ] Web frontend
 - [ ] One-command Docker Compose deployment
-- [ ] *Post-MVP:* cloud deployment, semantic chunking, additional providers
+- [ ] *Post-MVP:* cloud deployment, semantic chunking, Anthropic provider
 
 ## License
 

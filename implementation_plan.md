@@ -2,6 +2,14 @@
 
 # Research Paper RAG Platform with Evaluation Harness
 
+> **This file defines *what* each phase contains and in what dependency order. It
+> is not a status record** — the current position lives in
+> [`docs/build-plan.md`](docs/build-plan.md), which is updated as work lands.
+> As of 2026-08-07: Phases 1-3 complete; Phase 4's REST API, async job queue and
+> agentic layer complete; literature review shipped. Paper comparison, the
+> benchmark corpus, the evaluation harness, experiment tracking and the frontend
+> are not built.
+
 **Version:** 0.2  
 **Status:** Draft
 
