@@ -6,6 +6,6 @@ module name should fail at startup, not produce an API quietly missing a
 resource.
 """
 
-from api.routers import health, jobs, papers, query
+from api.routers import health, jobs, papers, query, review
 
-__all__ = ["health", "jobs", "papers", "query"]
+__all__ = ["health", "jobs", "papers", "query", "review"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -34,6 +35,13 @@ class JobResponse(BaseModel):
     detail: dict[str, str] = Field(
         default_factory=dict, description="What the job was asked to do."
     )
+    result: dict[str, Any] | None = Field(
+        default=None,
+        description="The document the job produced, for jobs whose output is a document "
+        "rather than an entity -- a literature review, a comparison, an evaluation "
+        "report. A self-describing envelope: schema_version, type, payload, metadata. "
+        "Jobs producing an entity use result_ref instead.",
+    )
     created_at: datetime | None = None
     completed_at: datetime | None = None
 
@@ -47,6 +55,7 @@ class JobResponse(BaseModel):
             result_ref=job.result_ref,
             error=job.error,
             detail=job.detail,
+            result=job.result.to_json() if job.result else None,
             created_at=job.created_at,
             completed_at=job.completed_at,
         )

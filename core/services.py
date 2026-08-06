@@ -35,6 +35,7 @@ from core.agents.critique import CritiqueAgent
 from core.agents.orchestrator import ResearchOrchestrator
 from core.agents.pipeline import AgenticPipeline
 from core.agents.retrieval import RetrievalAgent
+from core.agents.review import LiteratureReviewCrew
 from core.agents.synthesis import SynthesisAgent
 from core.chunking.recursive import RecursiveChunker
 from core.db.session import build_engine as build_db_engine
@@ -64,6 +65,7 @@ __all__ = [
     "build_ingestion_service",
     "build_pipeline",
     "build_provider",
+    "build_review_crew",
     "build_reranker",
     "build_retriever",
     "build_vector_store",
@@ -290,6 +292,34 @@ def _build_linear(settings: AppSettings) -> PipelineStrategy:
         build_retriever(settings),
         build_provider(settings),
         reranker=build_reranker(settings),
+    )
+
+
+def build_review_crew(
+    settings: AppSettings, *, max_papers: int | None = None
+) -> LiteratureReviewCrew:
+    """Assemble the literature review crew.
+
+    Args:
+        settings: Platform configuration.
+        max_papers: Papers to cover. ``None`` uses the crew's own default --
+            passed through rather than defaulted here, so there is one place
+            that decides how wide a review is.
+
+    Needs PostgreSQL: choosing which papers a topic is about reads their
+    bibliographic records, which is what lets the synthesis attribute a claim to
+    a named paper rather than to a checksum.
+    """
+    provider = build_provider(settings)
+    retriever = build_retriever(settings)
+    crew_options = {} if max_papers is None else {"max_papers": max_papers}
+    return LiteratureReviewCrew(
+        RetrievalAgent(retriever, provider, reranker=build_reranker(settings)),
+        provider,
+        retriever,
+        unit_of_work(),
+        critique=CritiqueAgent(provider) if settings.critique else None,
+        **crew_options,  # type: ignore[arg-type]
     )
 
 

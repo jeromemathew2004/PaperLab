@@ -20,6 +20,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -341,10 +342,20 @@ class JobRepository:
         return self._transition(job_id, models.JobStatus.RUNNING)
 
     def mark_succeeded(
-        self, job_id: uuid.UUID, *, result_ref: str | None = None
+        self,
+        job_id: uuid.UUID,
+        *,
+        result_ref: str | None = None,
+        result: dict[str, Any] | None = None,
     ) -> models.Job | None:
-        """Move a job to ``succeeded``, recording what it produced."""
-        return self._transition(job_id, models.JobStatus.SUCCEEDED, result_ref=result_ref)
+        """Move a job to ``succeeded``, recording what it produced.
+
+        ``result_ref`` points at an entity that has its own home; ``result``
+        holds a document that has none. They are alternatives.
+        """
+        return self._transition(
+            job_id, models.JobStatus.SUCCEEDED, result_ref=result_ref, result=result
+        )
 
     def mark_failed(self, job_id: uuid.UUID, *, error: str) -> models.Job | None:
         """Move a job to ``failed``, recording why."""
@@ -356,6 +367,7 @@ class JobRepository:
         status: models.JobStatus,
         *,
         result_ref: str | None = None,
+        result: dict[str, Any] | None = None,
         error: str | None = None,
     ) -> models.Job | None:
         """Apply a status change, stamping ``completed_at`` on terminal ones."""
@@ -365,6 +377,8 @@ class JobRepository:
         job.status = status
         if result_ref is not None:
             job.result_ref = result_ref
+        if result is not None:
+            job.result = result
         if error is not None:
             job.error = error
         if status in (models.JobStatus.SUCCEEDED, models.JobStatus.FAILED):

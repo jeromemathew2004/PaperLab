@@ -15,6 +15,7 @@ from api.schemas.common import ErrorBody, ErrorEnvelope, Page
 from api.schemas.jobs import JobResponse
 from api.schemas.papers import ChunkResponse, PaperResponse, PaperSummaryResponse, UploadResponse
 from api.schemas.query import CitationResponse, QueryRequest, QueryResponse, TraceEventResponse
+from api.schemas.review import LiteratureReviewRequest
 
 __all__ = [
     "ChunkResponse",
@@ -22,6 +23,7 @@ __all__ = [
     "ErrorBody",
     "ErrorEnvelope",
     "JobResponse",
+    "LiteratureReviewRequest",
     "Page",
     "PaperResponse",
     "PaperSummaryResponse",

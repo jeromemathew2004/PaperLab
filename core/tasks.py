@@ -25,15 +25,25 @@ from pathlib import Path
 
 from core.db import models
 from core.db.session import build_engine, build_session_factory
-from core.jobs import JobService, build_queue
-from core.services import AppSettings, build_ingestion_service
+from core.jobs import JobResult, JobService, build_queue
+from core.services import AppSettings, build_ingestion_service, build_review_crew
 
-__all__ = ["INGEST_TASK", "build_job_service", "ingest_paper"]
+__all__ = [
+    "INGEST_TASK",
+    "REVIEW_TASK",
+    "build_job_service",
+    "ingest_paper",
+    "review_detail",
+    "run_literature_review",
+]
 
 INGEST_TASK = "core.tasks.ingest_paper"
 """Dotted path the API enqueues. Named here rather than written as a literal at
 the call site so the path and the function cannot drift apart silently -- a
 typo would otherwise surface only when a worker failed to import it."""
+
+REVIEW_TASK = "core.tasks.run_literature_review"
+"""Dotted path for the literature review, for the same reason."""
 
 
 def build_job_service(settings: AppSettings | None = None) -> JobService:
@@ -86,3 +96,49 @@ def ingest_detail(filename: str, checksum: str) -> dict[str, str]:
     change what it says about itself.
     """
     return {"kind": models.JobType.INGEST.value, "filename": filename, "checksum": checksum}
+
+
+def run_literature_review(job_id: str, topic: str, max_papers: int | None = None) -> str:
+    """Produce a literature review on ``topic``, reporting on the job.
+
+    Args:
+        job_id: The job row to update, as a string -- RQ serializes arguments.
+        topic: What the review is about.
+        max_papers: Papers to cover. ``None`` uses the crew's default.
+
+    Returns:
+        The topic, so the RQ job has a readable return value. The review itself
+        is stored on the job row as a :class:`~core.jobs.JobResult`, because
+        Redis expires finished jobs and a client polling later must still be
+        able to read what was produced.
+
+    Raises:
+        Exception: Whatever the crew raised, after recording it. Re-raised so RQ
+            moves the job to its own failed registry rather than believing the
+            work succeeded.
+    """
+    identifier = uuid.UUID(job_id)
+    jobs = build_job_service()
+    jobs.mark_running(identifier)
+    try:
+        review = build_review_crew(AppSettings(), max_papers=max_papers).run(topic)
+    except Exception as error:
+        jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
+        raise
+    jobs.mark_succeeded(
+        identifier,
+        result=JobResult(
+            type=models.JobType.LITERATURE_REVIEW.value,
+            payload=review.to_payload(),
+            metadata=review.metadata,
+        ),
+    )
+    return topic
+
+
+def review_detail(topic: str, max_papers: int | None) -> dict[str, str]:
+    """The ``detail`` a review job carries, so a caller polling knows what it is."""
+    detail = {"kind": models.JobType.LITERATURE_REVIEW.value, "topic": topic}
+    if max_papers is not None:
+        detail["max_papers"] = str(max_papers)
+    return detail

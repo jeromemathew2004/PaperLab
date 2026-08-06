@@ -23,8 +23,9 @@ never execute.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -38,7 +39,9 @@ from core.db.session import session_scope
 
 __all__ = [
     "DEFAULT_JOB_TIMEOUT",
+    "JOB_RESULT_SCHEMA_VERSION",
     "JobRecord",
+    "JobResult",
     "JobService",
     "QueueSettings",
     "build_queue",
@@ -76,6 +79,83 @@ class QueueSettings(BaseSettings):
     )
 
 
+JOB_RESULT_SCHEMA_VERSION = 1
+"""Version of the envelope below.
+
+Bumped when the envelope's *own* shape changes -- not when a payload does. A
+reader that finds a version it does not know can say so instead of
+misinterpreting the contents, which is the entire reason a stored document
+carries its version rather than relying on the code that happens to be deployed.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class JobResult:
+    """A document-shaped job output, stored so it can be read on its own.
+
+    Some jobs produce an entity that already has a home -- an ingest produces a
+    paper, and :attr:`JobRecord.result_ref` points at it. Others produce a
+    *document*: a literature review, a paper comparison, an evaluation report, a
+    benchmark summary. Nothing references those, so a table each would be a
+    migration per feature for rows only the producing job ever reads.
+
+    They share one envelope instead, and it is deliberately self-describing:
+    ``type`` says what the payload is, ``schema_version`` says how to read the
+    envelope, and ``metadata`` carries provenance flat enough to compare across
+    runs. A document that identifies itself survives the code that wrote it,
+    which is what makes storing it in a generic column safe rather than lazy.
+    """
+
+    type: str
+    """What the payload is, e.g. ``literature_review``. Matches the
+    :class:`~core.db.models.JobType` that produced it, so the vocabulary is not
+    duplicated."""
+
+    payload: dict[str, Any]
+    """The document itself. Nested, unlike this project's other JSONB columns --
+    it is a document rather than a set of labels."""
+
+    metadata: dict[str, str] = field(default_factory=dict)
+    """Provenance -- prompt identity, model, counts. Flat strings, so it stays
+    comparable across runs and hashable into an evaluation config."""
+
+    schema_version: int = JOB_RESULT_SCHEMA_VERSION
+
+    def to_json(self) -> dict[str, Any]:
+        """Render for the JSONB column."""
+        return {
+            "schema_version": self.schema_version,
+            "type": self.type,
+            "payload": self.payload,
+            "metadata": self.metadata,
+        }
+
+    @classmethod
+    def from_json(cls, raw: dict[str, Any]) -> JobResult:
+        """Read one back.
+
+        Tolerant of a missing ``schema_version`` (treated as 1) because rows
+        written before the field existed are still readable, and deliberately
+        *not* tolerant of a newer one -- a reader that cannot know what changed
+        should say so rather than guess.
+
+        Raises:
+            ValueError: If the envelope is from a future version.
+        """
+        version = int(raw.get("schema_version", 1))
+        if version > JOB_RESULT_SCHEMA_VERSION:
+            raise ValueError(
+                f"Job result uses envelope version {version}, but this build understands "
+                f"at most {JOB_RESULT_SCHEMA_VERSION}."
+            )
+        return cls(
+            type=str(raw.get("type", "")),
+            payload=dict(raw.get("payload") or {}),
+            metadata={str(k): str(v) for k, v in (raw.get("metadata") or {}).items()},
+            schema_version=version,
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class JobRecord:
     """A job as a caller sees it, detached from the session that read it."""
@@ -88,6 +168,8 @@ class JobRecord:
     detail: dict[str, str]
     created_at: datetime | None
     completed_at: datetime | None
+    result: JobResult | None = None
+    """The document the job produced, when it produced one."""
 
     @property
     def is_finished(self) -> bool:
@@ -168,10 +250,26 @@ class JobService:
         with session_scope(self._session_factory) as session:
             JobRepository(session).mark_running(job_id)
 
-    def mark_succeeded(self, job_id: uuid.UUID, *, result_ref: str | None = None) -> None:
-        """Record success, and what the job produced."""
+    def mark_succeeded(
+        self,
+        job_id: uuid.UUID,
+        *,
+        result_ref: str | None = None,
+        result: JobResult | None = None,
+    ) -> None:
+        """Record success, and what the job produced.
+
+        Args:
+            job_id: The job to close.
+            result_ref: Identifier of an entity the job produced, when it
+                produced one with a home of its own.
+            result: The document the job produced, when it produced one with no
+                home of its own. The two are alternatives, not a pair.
+        """
         with session_scope(self._session_factory) as session:
-            JobRepository(session).mark_succeeded(job_id, result_ref=result_ref)
+            JobRepository(session).mark_succeeded(
+                job_id, result_ref=result_ref, result=result.to_json() if result else None
+            )
 
     def mark_failed(self, job_id: uuid.UUID, *, error: str) -> None:
         """Record failure, and why -- in words a caller can act on."""
@@ -190,4 +288,5 @@ def _to_record(job: models.Job) -> JobRecord:
         detail=dict(job.detail),
         created_at=job.created_at,
         completed_at=job.completed_at,
+        result=JobResult.from_json(job.result) if job.result else None,
     )

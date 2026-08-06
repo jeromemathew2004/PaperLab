@@ -20,6 +20,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -271,7 +272,29 @@ class Job(Base):
     )
 
     result_ref: Mapped[str | None] = mapped_column(Text)
-    """Identifier of what the job produced, once it has succeeded."""
+    """Identifier of an existing entity the job produced -- a paper id for an
+    ingest, an experiment id for a run. A *pointer*, for outputs that have a home
+    of their own."""
+
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """The job's output, for the outputs that have no home of their own.
+
+    A literature review, a paper comparison, an evaluation report and a
+    benchmark summary are all documents rather than entities: nothing else
+    references them, and giving each a table would mean a migration per feature
+    for rows only ever read by the job that produced them.
+
+    Stored as a self-describing envelope -- ``schema_version``, ``type``,
+    ``payload``, ``metadata`` (see :class:`~core.jobs.JobResult`) -- so a stored
+    document can be read without the code that wrote it, and so a later reader
+    can branch on the version rather than guess at the shape.
+
+    Unlike this table's other JSONB columns, the values here are nested rather
+    than flat strings: it is a document, not a set of labels. If reviews later
+    become first-class entities with their own lifecycle -- sharing, editing,
+    history, search -- they can be promoted to a table without changing how jobs
+    execute.
+    """
 
     error: Mapped[str | None] = mapped_column(Text)
     """Why it failed, in words a caller can act on. ``None`` while it has not."""

@@ -220,6 +220,9 @@ class StubRetrievalAgent(RetrievalAgent):
         self._error = error or RuntimeError("retrieval backend unavailable")
         self._sufficient = sufficient
         self.tasks: list[str] = []
+        self.filters: list[tuple[str, ...] | None] = []
+        """The corpus filter each call was restricted to. The literature review
+        crew's whole shape depends on this being one paper per branch."""
 
     def run(
         self,
@@ -229,6 +232,7 @@ class StubRetrievalAgent(RetrievalAgent):
         sections: Sequence[SectionKind] | None = None,
     ) -> Finding:
         self.tasks.append(task)
+        self.filters.append(tuple(document_checksums) if document_checksums else None)
         if task in self._fail_on:
             raise self._error
         found = self._by_task.get(task, self._default)

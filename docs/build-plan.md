@@ -566,12 +566,51 @@ aspiration in `configs/default.yaml`. Measured on the query that failed above:
   replaces the clear-and-abandon, and a non-empty assertion in
   `tests/unit/test_services.py` is what would catch it recurring.
 
-**Next up:** Day 17 — literature review via the research crew (planner →
-parallel per-paper researchers → synthesis → critique) and
-`POST /v1/literature-review` as a job. It is configuration of the Day-14
-orchestrator rather than new machinery, and the live trace above shows that
-topology already working against a real corpus. Two papers are now indexed, so
-it has something to run against.
+**Day 17 done — literature review, and one finding that blocks Day 18.**
+`core/agents/review.py` selects papers with `search_papers` (finally its
+caller), fans a `RetrievalAgent` out one-per-paper, synthesises structured
+sections, and has them critiqued. `POST /v1/literature-review` returns 202 and a
+job id; the review comes back on the job.
+
+- **The fan-out is per paper, not per sub-question** — the one real difference
+  from the orchestrator. Fanning out by sub-question returns the best passages
+  *overall*, which is systematically the strongest one or two papers, and a
+  "review" quoting two of five papers has answered a different question.
+- **`job.result` is a self-describing envelope** (`schema_version`, `type`,
+  `payload`, `metadata`) in a new JSONB column, migration `0003_job_result`.
+  `result_ref` keeps its meaning — a pointer to an entity that has a home. A
+  review, a comparison, an evaluation report and a benchmark summary are
+  documents with no home, and a table each would be a migration per feature for
+  rows only the producing job reads. Promotable to a table later if reviews
+  become first-class entities with their own lifecycle.
+- **`to_payload()` lives on the domain object**, not the API. A worker writes it
+  and the API reads it back; ``core`` cannot import ``api``, and two
+  serialisations would drift the moment a section is added.
+
+⚠️ **Verified end to end, and the quality is poor in a specific, informative
+way.** Against the two indexed papers the machinery is right: both selected,
+both researched, `sufficient=True`, six passages merged, envelope stored and
+read back, critique run. But the 3B model produced **zero citations**, an empty
+`common_findings`, and a one-sentence summary — and the critic caught it,
+returning `supported=False` with "The answer cites no passages."
+
+The interesting part is that **the same model cites reliably on the QA path**.
+The difference is structured output: asked to fill a JSON schema *and* embed
+`[n]` markers *and* reason across papers, a 3B model drops the citations. That
+is a genuine tension between two of this project's own commitments — validated
+shapes at the edges (ADR-0007) and deterministic numeric citations — and it is
+not specific to reviews.
+
+**Day 18 (paper comparison) has exactly this shape and will hit exactly this
+wall**, so the resolution belongs before it rather than after. The options, none
+yet chosen: point synthesis at a larger model (a config change, ADR-0009 — but
+only `llama3.2:3b` is pulled locally, so this is unverified here); drop
+structured output for these prompts and parse sections from markdown, keeping
+the QA path's proven completion+regex approach; or keep structured output and
+move citations into a per-section field so the model is never doing two things
+in one string.
+
+**Next up:** that decision, then Day 18 — paper comparison + `POST /v1/compare`.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -591,8 +630,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 821 tests passing locally (plus all 27 `postgres`-marked tests green
-against a live PostgreSQL 18), 125 files
+commit: 860 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 128 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -840,12 +879,12 @@ component ships one or two implementations behind a clean interface.
   **Checkpoint met:** two real papers uploaded, ingested by a worker, and
   answered with a resolvable citation — see "Current position".
   `POST /v1/papers/{id}/reindex` is deliberately not built.
-- **Day 17** Literature review via the research crew (planner → parallel
-  per-paper researchers → synthesis → critique, producing summaries, common
-  findings, contradictions, methodology comparison, citations) +
-  `POST /v1/literature-review` (job-based). One day rather than two because the
-  orchestrator and specialists already exist from Days 13-14 — the crew is
-  configuration of that topology, not new machinery.
+- **Day 17** ✅ Literature review via the research crew (per-paper researchers →
+  synthesis → critique, producing summaries, common findings, contradictions,
+  methodology comparison, citations) + `POST /v1/literature-review` (job-based).
+  One day rather than two, as planned: the specialists were reused unchanged.
+  **Quality caveat recorded in "Current position"** — the machinery is verified,
+  the 3B model's structured-output citations are not.
 - **Day 18** Paper comparison pipeline + `POST /v1/compare`.
 - **Day 19** Curate the benchmark corpus; LLM-assisted query and relevance-label
   generation; manually validate ~20%; version under `datasets/`/`benchmarks/`.
