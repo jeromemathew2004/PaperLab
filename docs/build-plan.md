@@ -78,8 +78,10 @@ Do not release until the full feature set is usable end to end.
 **Last completed:** Days 15-16 — the FastAPI layer. `api/` in the conventional
 shape (`routers/`, `schemas/`, `middleware/`, `exceptions/`, `services/`,
 `dependencies.py`, `config.py`), the `Job` table and migration `0002_job`,
-`core/jobs.py` + `core/tasks.py` on Redis/RQ, and `rag worker`. 82 more tests;
-**784 green**, 121 files type-checked.
+`core/jobs.py` + `core/tasks.py` on Redis/RQ, and `rag worker`. Plus `.env.example`
+and the two configuration defects finding real credentials exposed. **802 green**,
+122 files type-checked, and all 21 `postgres`-marked tests passing locally for the
+first time.
 
 Endpoints: `GET /v1/health`, `/v1/ready`, `/v1/config`;
 `POST /v1/papers/upload` (202 + job id), `GET /v1/papers`, `/v1/papers/{id}`,
@@ -88,16 +90,49 @@ SSE); `GET /v1/jobs/{id}`. `POST /v1/papers/{id}/reindex` from
 `system_design_document.md` §7 is **not** built — it needs the re-embedding path
 an embedding-model switch implies, and nothing calls it yet.
 
-⚠️ **Checkpoint partially verified.** Against the live services on this machine:
-`/v1/health` answers without a key, `/v1/papers` is 401 without one and 200 with
-it, `/v1/ready` correctly reports `queue: ok` and the database unavailable,
-`/v1/config` lists both pipeline strategies, and `POST /v1/query` returns a real
-answer through a real `llama3.2:3b` and a real Chroma index — the deterministic
-refusal, correctly, because nothing is indexed yet. **Redis and Ollama are
-reachable; PostgreSQL is listening but rejects the configured credentials, so
-the upload → job → worker → index → cited-answer path is still unrun.** That is
-the same blocker `rag ingest` has had since the CLI landed, and it is the only
-thing between here and the full checkpoint.
+✅ **Checkpoint met, end to end against live services.** With PostgreSQL 18,
+Redis and Ollama running, and two real papers (*Attention Is All You Need*,
+*BERT*) uploaded through the API:
+
+- `POST /v1/papers/upload` → `202` and a job id; the file stored under its
+  SHA-256, never the uploaded name.
+- `GET /v1/jobs/{id}` → `queued` → `succeeded` in ~15s, `result_ref` naming the
+  paper the worker created. The RQ worker did the work in a separate process.
+- Postgres holds 2 papers, 102 chunks, 1 index version, 2 jobs; Chroma holds the
+  vectors; `/v1/ready` reports `{"database":"ok","queue":"ok"}`.
+- `POST /v1/query` → **a cited answer from a real paper**: a question about
+  self-attention's complexity answered with `[2]`, resolving to page 6 of the
+  Attention paper — the passage that genuinely discusses it.
+- SSE streaming verified: repeated `token` events reassembling to the answer,
+  then one `done`.
+- **The agentic strategy verified live too**, via `rag ask --pipeline agentic
+  --trace`. The trace shows the whole machinery working: the planner decomposing
+  into 3 sub-tasks, three retrieval agents fanning out, **two of them grading
+  their own retrieval insufficient and rewriting the query**, the merge capped at
+  5 passages, synthesis citing 2 of them, and the critic returning
+  `supported=false` with one unsupported claim. Every Day 13-14 decision is
+  visible in that trace and behaving as designed.
+
+Three honest caveats from that run, all quality rather than plumbing, and all
+Day 20-21 measurement material rather than bugs:
+
+1. **Metadata extraction is uneven on real PDFs.** BERT came out perfect (title,
+   four authors, year 2019). The Attention paper came out with `title: null`,
+   `authors: []` and `year: 2014` — the year wrong, probably lifted from a
+   reference. The null title is the heuristic declining to guess, which is the
+   documented and correct behaviour; the wrong year is not.
+2. **A 3B planner paraphrases instead of decomposing.** It split "what is masked
+   language modelling?" into *masked language modeling* / *language model
+   masking* / *masked language models* — three searches for one question, at
+   three times the cost. `_clean_tasks` drops exact repeats, not reorderings.
+   ADR-0009 makes pointing the planner at a larger model a config change; that is
+   the fix, not more prompt text.
+3. **The 3B model misread a table.** It attributed the convolutional-layer
+   complexity to self-attention. The citation was right; the reading was not —
+   precisely what Faithfulness scoring exists to catch.
+
+**Two configuration defects were found and fixed in the process** — see the
+`.env` note below.
 
 Decisions worth not re-litigating:
 
@@ -144,6 +179,23 @@ Decisions worth not re-litigating:
 - **An unreachable database is a 503, not a 500** — found by running the server
   against a Postgres that refused the password. It is not a bug in this process,
   and the driver's message (host, port, user) is deliberately not returned.
+- **`.env` has to be read by *every* settings class, and this was not true.**
+  `DatabaseSettings` was the only one of four without `env_file=".env"`, so a
+  `DATABASE_URL` written there was silently ignored in favour of the built-in
+  `postgres:postgres` default — surfacing as an authentication failure against a
+  file that looked correct, and taking `alembic upgrade head` with it since
+  `alembic/env.py` resolves through the same class. A missing `env_file` does not
+  raise; it falls back to something plausible. `tests/unit/test_settings.py`
+  now pins the declaration *and* the behaviour, because neither is visible at a
+  call site.
+- **A driverless `postgresql://` is upgraded to psycopg 3.** That scheme is what
+  psql, pgAdmin and most hosts emit; SQLAlchemy otherwise selects psycopg2 and
+  fails with `ModuleNotFoundError: No module named 'psycopg2'` — a package this
+  project does not install and never will, which makes it close to the least
+  actionable error a config mistake can produce. An explicit `+driver` is left
+  alone: overriding a stated intent would hide a real disagreement about what is
+  installed. A non-PostgreSQL URL is refused at configuration time, since there
+  is no SQLite fallback to degrade into.
 
 **Previously (Day 14):** the supervisor, the research orchestrator, and
 `agentic` registered alongside `linear`. `core/trace.py`, `Answer.trace`,
@@ -447,11 +499,12 @@ half-working. `rag ingest` needs PostgreSQL and has **not been run end to end**;
 `rag ask` is verified against an empty index and returns the deterministic
 refusal correctly.
 
-**Next up:** finish the Days 15-16 checkpoint — working PostgreSQL credentials,
-`alembic upgrade head` (which now includes `0002_job`), `rag worker` in one
-terminal and the API in another, then upload a real PDF and ask a question about
-it. After that, Day 17 — literature review via the research crew, which is
-configuration of the Day-14 orchestrator rather than new machinery.
+**Next up:** Day 17 — literature review via the research crew (planner →
+parallel per-paper researchers → synthesis → critique) and
+`POST /v1/literature-review` as a job. It is configuration of the Day-14
+orchestrator rather than new machinery, and the live trace above shows that
+topology already working against a real corpus. Two papers are now indexed, so
+it has something to run against.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -471,7 +524,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 784 tests passing (57 integration tests deselected), 121 files
+commit: 802 tests passing locally (plus all 21 `postgres`-marked tests green
+against a live PostgreSQL 18), 122 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -716,9 +770,9 @@ component ships one or two implementations behind a clean interface.
 - **Days 15-16** ✅ FastAPI — health/ready/config, papers upload (async via
   RQ+Redis)/list/get/chunks/delete, `POST /v1/query` with SSE streaming,
   `GET /v1/jobs/{id}`, API-key auth, rate limiting on LLM routes.
-  **Checkpoint partly met:** every route is exercised live except the ones
-  needing PostgreSQL — see "Current position". `POST /v1/papers/{id}/reindex`
-  is deliberately not built.
+  **Checkpoint met:** two real papers uploaded, ingested by a worker, and
+  answered with a resolvable citation — see "Current position".
+  `POST /v1/papers/{id}/reindex` is deliberately not built.
 - **Day 17** Literature review via the research crew (planner → parallel
   per-paper researchers → synthesis → critique, producing summaries, common
   findings, contradictions, methodology comparison, citations) +
