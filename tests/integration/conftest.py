@@ -6,9 +6,11 @@ from the default run. PostgreSQL is the only supported database
 the real schema rather than a portable approximation.
 
 The database is chosen by ``TEST_DATABASE_URL``, falling back to
-``DATABASE_URL``. **These fixtures truncate every table between tests**, so the
-separate variable exists to make pointing them at a development database a
-deliberate act rather than an accident.
+``DATABASE_URL``, and both are read from ``.env`` as well as the environment --
+the same edge every other settings class in the project reads. **These fixtures
+truncate every table between tests**, so the separate variable exists to make
+pointing them at a development database a deliberate act rather than an
+accident.
 
 A missing or unreachable server is a hard failure, not a skip: a silent skip in
 CI would look identical to a passing suite while testing nothing.
@@ -21,19 +23,45 @@ from collections.abc import Iterator
 
 import pytest
 from alembic.config import Config
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
 from core.db.models import Base
-from core.db.session import build_engine, build_session_factory
+from core.db.session import build_engine, build_session_factory, normalize_database_url
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+class _DatabaseUrlSettings(BaseSettings):
+    """Where the ``postgres``-marked tests point.
+
+    A settings class rather than two ``os.environ.get`` calls so ``.env`` is
+    honoured here exactly as it is everywhere else. Reading the environment
+    directly was a real defect: a developer who put ``TEST_DATABASE_URL`` in
+    ``.env``, as the other three settings classes invite, got a bare "set
+    TEST_DATABASE_URL" failure against a file that already had it.
+
+    It lives in the tests rather than beside
+    :class:`~core.db.session.DatabaseSettings` because a test-only field on a
+    production settings class is a field someone will eventually set in
+    production.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="", extra="ignore", env_file=".env")
+
+    test_database_url: str = Field(default="", description="The throwaway test database.")
+    database_url: str = Field(default="", description="Fallback when the above is unset.")
+
+
 def _database_url() -> str:
-    return os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
+    """The test database, normalized to psycopg 3 the way the application's is."""
+    settings = _DatabaseUrlSettings()
+    url = settings.test_database_url or settings.database_url
+    return normalize_database_url(url) if url else ""
 
 
 @pytest.fixture(scope="session")

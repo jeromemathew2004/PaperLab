@@ -218,15 +218,25 @@ and source paper — because an answer whose citations you cannot inspect is the
 this platform exists to stop people trusting. `--show-prompt` prints the exact prompt
 the model received.
 
-Configuration is environment variables or flags, with flags winning:
+Configuration is a `.env` file, environment variables, or flags — flags beat
+variables, variables beat the file, the file beats the defaults in code:
+
+```bash
+cp .env.example .env      # then set a real DATABASE_URL
+```
+
+**[`.env.example`](.env.example) is the full reference**: every variable the
+platform reads, each commented with its default and the reason it is that
+default. The ones you are most likely to change:
 
 | Variable | Default | What it is |
 |---|---|---|
+| `DATABASE_URL` | local Postgres | Papers, chunks and jobs. The one value that must be set. |
 | `PAPERS_DIR` | `datasets/papers` | Source PDFs. Git-ignored. |
 | `CHROMA_DIR` | `data/chroma` | Vector index. Git-ignored, like everything under `data/`. |
-| `DATABASE_URL` | local Postgres | Paper and chunk records. Required by `rag ingest`. |
 | `EMBEDDING_MODEL` | `bge-small` | Must match what the index was built with. |
 | `LLM_MODEL` | `llama3.2:3b` | Any model your provider serves. |
+| `PIPELINE` | `linear` | `linear` or `agentic` — the two selectable strategies. |
 
 Both directories are created on first run. Ingestion needs PostgreSQL and Ollama;
 `rag ask` needs the index and Ollama, but no database.

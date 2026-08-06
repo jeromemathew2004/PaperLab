@@ -500,14 +500,18 @@ Three processes, and the API is useless without the third — an upload returns 
 job id and nothing happens until a worker takes it:
 
 ```bash
-export DATABASE_URL=postgresql+psycopg://user:pass@localhost:5432/research_rag
-export REDIS_URL=redis://localhost:6379/0
-export API_KEY=local-dev-key          # unset disables auth, and says so at startup
+cp .env.example .env                  # then set DATABASE_URL and TEST_DATABASE_URL
+                                      # API_KEY unset disables auth, and says so at startup
 
 uv run alembic upgrade head           # includes 0002_job
 uv run uvicorn api.main:app --reload  # http://127.0.0.1:8000/docs
 uv run rag worker                     # in a second terminal
 ```
+
+`.env.example` is the full variable reference and is kept exact: a unit test in
+`tests/unit/test_settings.py` fails if a settings class stops reading `.env`, and
+the same file pins that a driverless `postgresql://` is upgraded to psycopg 3 —
+both defects found the first time real credentials were configured.
 
 ### Done
 
