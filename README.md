@@ -12,9 +12,10 @@ sit ingestion, retrieval, reranking, evaluation, literature synthesis, paper
 comparison, experiment tracking, and an agentic research layer — each a subsystem with
 its own interface, and each swappable and independently measurable.
 
-> **Status:** the engine is complete end to end — a PDF ingests, and a question
-> returns a cited answer. The platform layers above it (evaluation, synthesis,
-> comparison, experimentation, agents, API, frontend) are in progress; the
+> **Status:** the engine and the REST API are complete end to end — a PDF uploads,
+> a worker indexes it, and a question returns a cited answer, through both the
+> deterministic and the agentic pipeline. The layers above (evaluation, synthesis,
+> comparison, experimentation, frontend) are in progress; the
 > [subsystem table](#subsystems) says which is which.
 > Active development happens on the [`develop`](../../tree/develop) branch;
 > `main` tracks stable releases. See [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md)
@@ -67,8 +68,9 @@ The check mark is the honest one — see the [roadmap](#roadmap) for what is not
 | **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist | ✅ |
 | **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint | ✅ |
 | **Generation** | Cited answers via a configurable pipeline strategy | ✅ |
-| **`rag` CLI** | One entry point over every subsystem; `ingest` and `ask` today | ✅ |
-| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ⬜ |
+| **`rag` CLI** | One entry point over every subsystem; `ingest`, `ask`, `worker` today | ✅ |
+| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ✅ |
+| **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming | ✅ |
 | **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ⬜ |
 | **Paper comparison** | Structured side-by-side analysis, citation-backed | ⬜ |
 | **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
@@ -235,6 +237,7 @@ default. The ones you are most likely to change:
 | `PAPERS_DIR` | `datasets/papers` | Source PDFs. Git-ignored. |
 | `CHROMA_DIR` | `data/chroma` | Vector index. Git-ignored, like everything under `data/`. |
 | `EMBEDDING_MODEL` | `bge-small` | Must match what the index was built with. |
+| `RETRIEVER` | `dense` | `dense`, `bm25` or `hybrid`. Hybrid needs PostgreSQL. |
 | `LLM_MODEL` | `llama3.2:3b` | Any model your provider serves. |
 | `PIPELINE` | `linear` | `linear` or `agentic` — the two selectable strategies. |
 

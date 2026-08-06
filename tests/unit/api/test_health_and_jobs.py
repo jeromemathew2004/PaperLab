@@ -10,6 +10,9 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+import pytest
+
+from api.routers import health
 from core.db import models
 from core.jobs import JobRecord
 from tests.unit.api.conftest import Harness
@@ -43,20 +46,52 @@ class TestHealth:
 
 
 class TestReadiness:
-    def test_fails_the_status_code_when_a_dependency_is_down(self, harness: Harness) -> None:
-        """No Postgres and no Redis in a unit test, which is the failure case."""
+    """Both verdicts are forced rather than inherited from the machine.
+
+    These previously relied on there being no PostgreSQL and no Redis around,
+    which made a passing test a statement about the developer's laptop. It held
+    in CI and stopped holding the moment the services this endpoint exists to
+    check were actually running.
+    """
+
+    def test_reports_ready_when_every_dependency_answers(
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(health, "_check_database", lambda: "ok")
+        monkeypatch.setattr(health, "_check_queue", lambda: "ok")
+
+        response = harness.client.get("/v1/ready")
+
+        assert response.status_code == 200
+        assert response.json() == {"ready": True, "checks": {"database": "ok", "queue": "ok"}}
+
+    def test_fails_the_status_code_when_a_dependency_is_down(
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """503 on the status line, because an orchestrator reads that and not
+        the body."""
+        monkeypatch.setattr(health, "_check_database", lambda: "unavailable: OperationalError")
+        monkeypatch.setattr(health, "_check_queue", lambda: "ok")
+
         response = harness.client.get("/v1/ready")
 
         assert response.status_code == 503
         assert response.json()["ready"] is False
 
-    def test_names_which_dependency(self, harness: Harness) -> None:
+    def test_names_which_dependency_failed(
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(health, "_check_database", lambda: "ok")
+        monkeypatch.setattr(health, "_check_queue", lambda: "unavailable: ConnectionError")
+
         checks = harness.client.get("/v1/ready").json()["checks"]
 
-        assert set(checks) == {"database", "queue"}
-        assert all(isinstance(verdict, str) for verdict in checks.values())
+        assert checks["database"] == "ok"
+        assert "ConnectionError" in checks["queue"]
 
     def test_leaks_no_connection_details(self, harness: Harness) -> None:
+        """Whatever the real dependencies are doing, the body names neither the
+        host nor the credential."""
         body = harness.client.get("/v1/ready").text
 
         assert "postgresql" not in body

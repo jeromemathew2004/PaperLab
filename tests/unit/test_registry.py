@@ -12,10 +12,16 @@ from core.registry import RegistryError
 
 @pytest.fixture(autouse=True)
 def clean_registry() -> Iterator[None]:
-    """Isolate each test from real registrations and from each other."""
-    registry._clear()
-    yield
-    registry._clear()
+    """Isolate each test from real registrations and from each other.
+
+    Restores the real registry afterwards. It previously cleared on the way out
+    instead, which left the whole session with an empty registry: registrations
+    are import side effects, so nothing re-creates them once the modules are
+    loaded. Every test file sorting after this one then failed on
+    ``Available: []``, a long way from the cause.
+    """
+    with registry._isolated():
+        yield
 
 
 def test_register_then_get_returns_the_class() -> None:

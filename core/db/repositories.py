@@ -200,6 +200,63 @@ class ChunkRepository:
             or 0
         )
 
+    def list_corpus(self) -> list[Chunk]:
+        """Return every indexed chunk as a domain object, for an in-memory index.
+
+        Joins ``paper`` because a domain :class:`~core.chunking.chunk.Chunk`
+        carries ``document_checksum`` and the chunk row carries only
+        ``paper_id`` -- the checksum is what a retrieval filter and a citation
+        both speak.
+
+        **Only ``ready`` papers.** A paper mid-ingest has chunk rows but not yet
+        its vectors, so including it here would put text in the lexical index
+        that dense retrieval cannot see -- and a hybrid query fusing the two
+        would rank a passage that only one half of it can find.
+
+        Ordered by paper then position so the corpus is deterministic: BM25
+        scores do not depend on order, but reproducible experiments do.
+        """
+        rows = self._session.execute(
+            select(models.Chunk, models.Paper.checksum)
+            .join(models.Paper, models.Chunk.paper_id == models.Paper.id)
+            .where(models.Paper.status == models.PaperStatus.READY)
+            .order_by(models.Paper.id, models.Chunk.chunk_index)
+        )
+        return [
+            Chunk(
+                id=row.Chunk.id,
+                document_checksum=row.checksum,
+                index=row.Chunk.chunk_index,
+                text=row.Chunk.text,
+                page_number=row.Chunk.page_number,
+                section=row.Chunk.section,
+                section_title=row.Chunk.section_title,
+            )
+            for row in rows
+        ]
+
+    def corpus_fingerprint(self) -> tuple[int, str]:
+        """Cheaply describe the corpus, so a cached index can tell it has changed.
+
+        Returns:
+            ``(chunk count, latest paper update)`` over ``ready`` papers only --
+            matching :meth:`list_corpus` exactly, or the fingerprint would say
+            "unchanged" about a corpus that is not.
+
+        Two aggregates in one query, because this runs on the read path and its
+        whole justification is being much cheaper than the reload it guards.
+        A paper appearing, disappearing, or being re-ingested moves one or both
+        values; ``updated_at`` is what catches a re-ingest that happens to
+        produce the same number of chunks.
+        """
+        count, latest = self._session.execute(
+            select(func.count(models.Chunk.id), func.max(models.Paper.updated_at))
+            .select_from(models.Chunk)
+            .join(models.Paper, models.Chunk.paper_id == models.Paper.id)
+            .where(models.Paper.status == models.PaperStatus.READY)
+        ).one()
+        return int(count or 0), str(latest)
+
 
 class IndexVersionRepository:
     """Reads and writes ``index_version`` rows."""

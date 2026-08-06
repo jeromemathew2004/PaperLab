@@ -27,13 +27,13 @@ from rq import Queue
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import ApiSettings
-from core.db.session import build_engine as build_db_engine
-from core.db.session import build_session_factory
-from core.db.unit_of_work import UnitOfWorkFactory, sqlalchemy_unit_of_work
+from core.db.unit_of_work import UnitOfWorkFactory
 from core.engine import RAGEngine
 from core.jobs import JobService, build_queue
 from core.retrieval.vector_store.base import VectorStore
 from core.services import AppSettings, build_engine, build_vector_store
+from core.services import session_factory as core_session_factory
+from core.services import unit_of_work as core_unit_of_work
 
 __all__ = [
     "ApiSettingsDep",
@@ -63,10 +63,15 @@ def get_app_settings() -> AppSettings:
     return AppSettings()
 
 
-@lru_cache(maxsize=1)
 def get_session_factory() -> sessionmaker[Session]:
-    """One connection pool for the process, not one per request."""
-    return build_session_factory(build_db_engine())
+    """One connection pool for the process, not one per request.
+
+    Delegates to the composition root rather than caching its own, so the
+    request handlers and the lexical index share a pool. Two caches here would
+    mean two pools, and a connection limit reached at half the configured
+    concurrency.
+    """
+    return core_session_factory()
 
 
 @lru_cache(maxsize=1)
@@ -89,7 +94,7 @@ def get_queue() -> Queue:
 
 def get_unit_of_work() -> UnitOfWorkFactory:
     """Opens a transaction and yields the repositories in it."""
-    return sqlalchemy_unit_of_work(get_session_factory())
+    return core_unit_of_work()
 
 
 def get_engine() -> RAGEngine:

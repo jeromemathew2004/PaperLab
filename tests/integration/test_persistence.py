@@ -292,6 +292,118 @@ class TestChunkRepository:
             )
 
 
+class TestCorpusLoading:
+    """What the in-memory lexical index reads, in real SQL.
+
+    The join and the status filter are the parts a fake repository cannot check,
+    and both are load-bearing: the join supplies the checksum a citation needs,
+    and the filter is what keeps the lexical and dense halves of a hybrid query
+    looking at the same set of papers.
+    """
+
+    def test_loads_every_ready_chunk_with_its_papers_checksum(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        with session_scope(session_factory) as session:
+            paper = PaperRepository(session).create(make_document(), storage_path="/tmp/p.pdf")
+            PaperRepository(session).set_status(paper, models.PaperStatus.READY)
+            ChunkRepository(session).replace_for_paper(paper.id, make_chunks(count=3))
+
+        with session_scope(session_factory) as session:
+            corpus = ChunkRepository(session).list_corpus()
+
+        assert len(corpus) == 3
+        assert {chunk.document_checksum for chunk in corpus} == {CHECKSUM_A}
+        assert [chunk.index for chunk in corpus] == [0, 1, 2], "deterministic order"
+        assert corpus[0].section is SectionKind.METHODOLOGY, "enum survives the join"
+
+    def test_excludes_a_paper_still_being_ingested(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        """It has chunk rows but no vectors yet. Indexing its text lexically
+        would let a hybrid query rank a passage dense retrieval cannot find."""
+        with session_scope(session_factory) as session:
+            papers = PaperRepository(session)
+            ready = papers.create(make_document(CHECKSUM_A), storage_path="/tmp/a.pdf")
+            papers.set_status(ready, models.PaperStatus.READY)
+            ChunkRepository(session).replace_for_paper(ready.id, make_chunks(CHECKSUM_A, 2))
+
+            processing = papers.create(make_document(CHECKSUM_B), storage_path="/tmp/b.pdf")
+            ChunkRepository(session).replace_for_paper(processing.id, make_chunks(CHECKSUM_B, 4))
+
+        with session_scope(session_factory) as session:
+            corpus = ChunkRepository(session).list_corpus()
+
+        assert {chunk.document_checksum for chunk in corpus} == {CHECKSUM_A}
+
+    def test_an_empty_corpus_is_empty_rather_than_an_error(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        with session_scope(session_factory) as session:
+            assert ChunkRepository(session).list_corpus() == []
+            assert ChunkRepository(session).corpus_fingerprint() == (0, "None")
+
+    def test_the_fingerprint_moves_when_a_paper_is_added(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        with session_scope(session_factory) as session:
+            paper = PaperRepository(session).create(make_document(), storage_path="/tmp/p.pdf")
+            PaperRepository(session).set_status(paper, models.PaperStatus.READY)
+            ChunkRepository(session).replace_for_paper(paper.id, make_chunks(count=2))
+
+        with session_scope(session_factory) as session:
+            before = ChunkRepository(session).corpus_fingerprint()
+
+        with session_scope(session_factory) as session:
+            other = PaperRepository(session).create(
+                make_document(CHECKSUM_B), storage_path="/tmp/b.pdf"
+            )
+            PaperRepository(session).set_status(other, models.PaperStatus.READY)
+            ChunkRepository(session).replace_for_paper(other.id, make_chunks(CHECKSUM_B, 3))
+
+        with session_scope(session_factory) as session:
+            after = ChunkRepository(session).corpus_fingerprint()
+
+        assert before[0] == 2
+        assert after[0] == 5
+        assert before != after
+
+    def test_the_fingerprint_counts_only_ready_papers(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        """It must agree with list_corpus exactly, or it reports "unchanged"
+        about a corpus that is not."""
+        with session_scope(session_factory) as session:
+            processing = PaperRepository(session).create(make_document(), storage_path="/tmp/p.pdf")
+            ChunkRepository(session).replace_for_paper(processing.id, make_chunks(count=4))
+
+        with session_scope(session_factory) as session:
+            count, _ = ChunkRepository(session).corpus_fingerprint()
+            assert count == len(ChunkRepository(session).list_corpus()) == 0
+
+    def test_the_fingerprint_moves_when_a_paper_becomes_ready(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        """The transition ingestion actually makes: chunks written, then ready."""
+        with session_scope(session_factory) as session:
+            paper = PaperRepository(session).create(make_document(), storage_path="/tmp/p.pdf")
+            ChunkRepository(session).replace_for_paper(paper.id, make_chunks(count=3))
+            paper_id = paper.id
+
+        with session_scope(session_factory) as session:
+            before = ChunkRepository(session).corpus_fingerprint()
+
+        with session_scope(session_factory) as session:
+            papers = PaperRepository(session)
+            papers.set_status(papers.get(paper_id), models.PaperStatus.READY)  # type: ignore[arg-type]
+
+        with session_scope(session_factory) as session:
+            after = ChunkRepository(session).corpus_fingerprint()
+
+        assert before == (0, "None")
+        assert after[0] == 3
+
+
 class TestIndexVersionRepository:
     def test_get_or_create_is_idempotent(self, session_factory: sessionmaker[Session]) -> None:
         kwargs = {

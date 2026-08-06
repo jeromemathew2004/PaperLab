@@ -16,7 +16,8 @@ decorating the new class with :func:`register`.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Literal, TypeVar
 
 __all__ = ["Category", "RegistryError", "available", "categories", "get", "register"]
@@ -126,6 +127,24 @@ def categories() -> list[str]:
     return sorted(_REGISTRY)
 
 
-def _clear() -> None:
-    """Reset the registry. Test-support only -- never call from application code."""
+@contextmanager
+def _isolated() -> Iterator[None]:
+    """Empty the registry for the duration of a block, then put it back.
+
+    Test-support only -- never call from application code.
+
+    Restoring is the whole point, and a bare ``clear()`` is why: registration
+    happens as an *import side effect*, when the ``@register`` decorators run.
+    A test that empties the registry and walks away cannot undo that, because
+    the modules are already imported and will not re-register. Every later test
+    in the session then sees an empty registry, and the failure surfaces far
+    from its cause -- as "Available: []" in some unrelated file that happens to
+    sort after the one that did the clearing.
+    """
+    saved = {category: dict(names) for category, names in _REGISTRY.items()}
     _REGISTRY.clear()
+    try:
+        yield
+    finally:
+        _REGISTRY.clear()
+        _REGISTRY.update(saved)

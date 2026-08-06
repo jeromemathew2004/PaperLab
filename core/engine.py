@@ -11,27 +11,23 @@ by configuration without a single caller changing, and it is where the concerns
 that belong to *running a pipeline* rather than *being one* accumulate:
 
 - input validation, so both strategies inherit it rather than repeating it;
-- the corpus refresh described below;
 - and, from Phase 4, persisting the ``Query``/``Answer`` rows and the agent
   trace, which no strategy should know about.
 
-**Known gap: the lexical index does not observe ingestion.**
-:class:`~core.retrieval.bm25.BM25Retriever` builds its index in ``__init__`` from
-a fixed chunk sequence and holds it in process memory. Ingestion writes to
-Postgres and the vector store only, so a paper uploaded afterwards is invisible
-to BM25 until the retriever is rebuilt. Dense retrieval is unaffected -- Chroma
-is queried at request time, so it sees new vectors immediately -- which makes the
-failure quiet rather than loud: a ``hybrid`` query after an upload still returns
-results, just without the lexical half contributing for the new paper.
+**Resolved: how the lexical index stays current.** This module previously
+recorded the decision as "the engine owns the refresh, triggered by ingestion
+completing". The job queue invalidated that before it was implemented, which is
+the good outcome of deferring it: ingestion now runs in an **RQ worker**, a
+separate process sharing no memory with the API that answers queries. A worker
+firing a refresh would rebuild an index inside itself and then exit, leaving the
+API's index exactly as stale. There is no in-process event to hook because the
+two events are not in one process.
 
-Nothing is bitten today, because every caller (tests, benchmarks, experiments)
-constructs its retriever *after* ingesting a fixed corpus. A long-lived API
-process holding an engine across uploads would be. **Decision: the engine owns
-the refresh, triggered by ingestion completing, rebuilding from the chunk
-repository.** It is deliberately not implemented here: the trigger is the upload
-endpoint, which does not exist until Days 15-16, and a refresh hook with no
-caller is machinery written against a guess about its own call site. See
-``docs/build-plan.md`` for the fuller note.
+Currency is therefore established by *asking* rather than by being told:
+:class:`~core.retrieval.corpus.LexicalIndex` compares a cheap fingerprint of the
+chunk table against the one its index was built from, and rebuilds only when
+they differ. The engine holds no refresh responsibility at all, which is why
+this class stayed thin. See :mod:`core.retrieval.corpus` for the trade-offs.
 """
 
 from __future__ import annotations

@@ -50,8 +50,28 @@ class BM25Retriever(Retriever):
     """
 
     def __init__(self, chunks: Sequence[Chunk], *, k1: float = 1.5, b: float = 0.75) -> None:
-        self._chunks = tuple(chunks)
+        self._k1 = k1
+        self._b = b
+        self._chunks: tuple[Chunk, ...] = ()
         self._bm25: bm25s.BM25 | None = None
+        self.refresh(chunks)
+
+    def refresh(self, chunks: Sequence[Chunk]) -> None:
+        """Replace the corpus and rebuild the index over it.
+
+        Args:
+            chunks: The new corpus, in any order. Held as given, so the
+                retriever can return the exact :class:`Chunk` for a hit.
+
+        Rebuilds rather than updates: ``bm25s`` computes its term statistics
+        over the whole corpus at index time, so a document added incrementally
+        would carry IDF values from a corpus that no longer exists. Rebuilding
+        is O(corpus) and therefore not something to do per request -- see
+        :class:`~core.retrieval.corpus.LexicalIndex`, which is what decides
+        when to call this.
+        """
+        self._chunks = tuple(chunks)
+        self._bm25 = None
         if not self._chunks:
             # bm25s cannot index an empty corpus, and an empty corpus is a
             # legitimate state (nothing ingested yet) rather than an error.
@@ -61,7 +81,7 @@ class BM25Retriever(Retriever):
             stopwords=_STOPWORDS,
             show_progress=False,
         )
-        self._bm25 = bm25s.BM25(k1=k1, b=b)
+        self._bm25 = bm25s.BM25(k1=self._k1, b=self._b)
         self._bm25.index(corpus_tokens, show_progress=False)
 
     @property

@@ -24,10 +24,12 @@ later without changing these signatures.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.orm import Session, sessionmaker
 
 from core.agents.critique import CritiqueAgent
 from core.agents.orchestrator import ResearchOrchestrator
@@ -37,7 +39,7 @@ from core.agents.synthesis import SynthesisAgent
 from core.chunking.recursive import RecursiveChunker
 from core.db.session import build_engine as build_db_engine
 from core.db.session import build_session_factory
-from core.db.unit_of_work import sqlalchemy_unit_of_work
+from core.db.unit_of_work import UnitOfWorkFactory, sqlalchemy_unit_of_work
 from core.embeddings.embedder import Embedder
 from core.engine import RAGEngine
 from core.generation.base import PipelineStrategy
@@ -49,7 +51,9 @@ from core.registry import RegistryError, available
 from core.registry import get as get_registered
 from core.reranking.base import Reranker
 from core.retrieval.base import Retriever
+from core.retrieval.corpus import LexicalIndex
 from core.retrieval.dense import DenseRetriever
+from core.retrieval.hybrid import HybridRetriever
 from core.retrieval.vector_store.base import VectorStore
 from core.retrieval.vector_store.chroma import ChromaVectorStore
 
@@ -63,6 +67,9 @@ __all__ = [
     "build_reranker",
     "build_retriever",
     "build_vector_store",
+    "lexical_index",
+    "session_factory",
+    "unit_of_work",
 ]
 
 
@@ -163,6 +170,36 @@ def build_provider(settings: AppSettings) -> LLMProvider:
     return provider
 
 
+@lru_cache(maxsize=1)
+def session_factory() -> sessionmaker[Session]:
+    """One connection pool for the process, shared by everything that needs SQL.
+
+    Cached because a pool is a process-level resource: building one per call
+    would open a new set of connections for every request and leave the previous
+    set to be reclaimed by the garbage collector. The API's dependency layer
+    resolves through here rather than keeping its own, so the lexical index and
+    the request handlers cannot end up on different pools.
+    """
+    return build_session_factory(build_db_engine())
+
+
+def unit_of_work() -> UnitOfWorkFactory:
+    """Open a transaction on the shared pool and yield its repositories."""
+    return sqlalchemy_unit_of_work(session_factory())
+
+
+@lru_cache(maxsize=1)
+def lexical_index() -> LexicalIndex:
+    """The process's BM25 index, kept current by a corpus fingerprint.
+
+    Cached for the same reason the pool is, and more sharply: the index is the
+    expensive thing: rebuilding it per request would be O(corpus) every time.
+    See :mod:`core.retrieval.corpus` for why currency is established by asking
+    rather than by an ingestion trigger.
+    """
+    return LexicalIndex(unit_of_work())
+
+
 def build_ingestion_service(settings: AppSettings) -> IngestionService:
     """Assemble the full PDF → Postgres + Chroma path.
 
@@ -170,31 +207,40 @@ def build_ingestion_service(settings: AppSettings) -> IngestionService:
     rows before the vectors: that ordering is what guarantees nothing is ever
     marked ``ready`` without vectors behind it.
     """
-    session_factory = build_session_factory(build_db_engine())
     return IngestionService(
         loader=PdfLoader(),
         chunker=RecursiveChunker(),
         vector_store=build_vector_store(settings),
-        unit_of_work=sqlalchemy_unit_of_work(session_factory),
+        unit_of_work=unit_of_work(),
     )
 
 
 def build_retriever(settings: AppSettings) -> Retriever:
     """Build the configured retrieval strategy over the persisted index.
 
-    Only ``dense`` is constructible from settings alone. BM25 needs the chunk
-    corpus in memory and hybrid needs both, and neither can be built without a
-    corpus source -- the same gap recorded in :mod:`core.engine` as the lexical
-    index refresh. Rather than half-build them, this raises with the reason.
+    All three strategies are constructible, which is what makes the project's
+    central experiment -- dense versus BM25 versus hybrid -- a config change
+    rather than a code change.
+
+    ``bm25`` and ``hybrid`` need the chunk corpus in this process's memory, so
+    they resolve through :func:`lexical_index` and therefore require a reachable
+    PostgreSQL. ``dense`` does not: it queries the vector store directly, which
+    is why it stays the default for a checkout with no database.
+
+    Raises:
+        RegistryError: If ``settings.retriever`` names no registered strategy.
     """
-    if settings.retriever != "dense":
-        raise ValueError(
-            f"Only the 'dense' retriever can currently be built from configuration; "
-            f"got {settings.retriever!r}. BM25 and hybrid need the chunk corpus loaded "
-            f"in memory, which is the lexical-index question core/engine.py records as "
-            f"open until the ingestion trigger exists."
+    if settings.retriever == "dense":
+        return DenseRetriever(build_vector_store(settings))
+    if settings.retriever == "bm25":
+        return lexical_index().retriever()
+    if settings.retriever == "hybrid":
+        return HybridRetriever(
+            [DenseRetriever(build_vector_store(settings)), lexical_index().retriever()]
         )
-    return DenseRetriever(build_vector_store(settings))
+    raise RegistryError(
+        f"Unknown retrieval strategy {settings.retriever!r}. Available: {available('retrieval')}."
+    )
 
 
 def build_reranker(settings: AppSettings) -> Reranker | None:

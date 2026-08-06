@@ -79,9 +79,9 @@ Do not release until the full feature set is usable end to end.
 shape (`routers/`, `schemas/`, `middleware/`, `exceptions/`, `services/`,
 `dependencies.py`, `config.py`), the `Job` table and migration `0002_job`,
 `core/jobs.py` + `core/tasks.py` on Redis/RQ, and `rag worker`. Plus `.env.example`
-and the two configuration defects finding real credentials exposed. **802 green**,
-122 files type-checked, and all 21 `postgres`-marked tests passing locally for the
-first time.
+and the two configuration defects finding real credentials exposed, then the
+retrieval gap closed. **821 green**, 125 files type-checked, and all 27
+`postgres`-marked tests passing locally.
 
 Endpoints: `GET /v1/health`, `/v1/ready`, `/v1/config`;
 `POST /v1/papers/upload` (202 + job id), `GET /v1/papers`, `/v1/papers/{id}`,
@@ -141,26 +141,28 @@ attributed to "the small model" by default. Only one of the three is the model.
    also only drops *exact* repeats, so near-duplicates survive a check that a
    case-folded, token-sorted comparison would catch regardless of model.
 
-3. **The complexity answer was a retrieval failure, not a misread table.**
-   Corrected after checking rather than assumed:
+3. **The complexity answer was a retrieval failure plus a misattribution** —
+   diagnosed by inspection rather than assumed, and the diagnosis moved twice
+   before the evidence settled it:
    - Table 1 extracts from the PDF **cleanly** — correct rows, correct columns.
    - It lands inside chunk 21, whose opening is about learned embeddings and the
-     softmax. That chunk's single vector therefore represents *that*, not the
-     table.
-   - So the table chunk was **not retrieved**: the five passages in the prompt
-     were pages 6, 6, 7, 7 and 2, and none contained it.
-   - The model answered anyway, from memorised knowledge, producing
-     `O(k · n · d + n · d²)` — a blend of the convolutional and recurrent rows it
-     was never shown. `prompts/qa.yaml` explicitly forbids that: *"If they do not
-     answer the question, say so plainly and stop. Do not fall back on prior
-     knowledge."*
+     softmax, so that chunk's single vector represents *that*, not the table.
+   - Dense retrieval therefore **never surfaced it**. Measured directly
+     afterwards on the same query: `dense` does not retrieve Table 1; `bm25`
+     and `hybrid` both do.
+   - What dense *did* retrieve was a page-7 passage reading
+     `considerably, to O(k · n · d + n · d2)` — describing **convolutional**
+     layers. That is character-for-character the figure the model reported for
+     self-attention.
 
-   The model's share is failing to decline, which is a real 3B instruction-
-   following limit. The larger share is ours: **a table buried inside a chunk
-   about something else is invisible to dense retrieval.** That is a chunking
-   question (tables may deserve their own chunks) and an argument for the hybrid
-   retriever, since BM25 would match `O(n2 · d)` lexically where an embedder
-   cannot. Both are exactly what the Day 19-21 benchmark is for.
+   So the model was not answering from memory. It was grounded in a real
+   retrieved passage and **attributed it to the wrong subject** — a faithfulness
+   failure that citation checking cannot catch, because the citation is genuine.
+   That is the model's share, and it is what an LLM-judged Faithfulness metric
+   exists to measure. The larger share is ours: **a table buried inside a chunk
+   about something else is invisible to dense retrieval**, which is a chunking
+   question (tables may deserve their own chunks) and the sharpest possible
+   argument for shipping hybrid retrieval — now done.
 
 **Two configuration defects were found and fixed in the process** — see the
 `.env` note below.
@@ -530,6 +532,40 @@ half-working. `rag ingest` needs PostgreSQL and has **not been run end to end**;
 `rag ask` is verified against an empty index and returns the deterministic
 refusal correctly.
 
+**Retrieval gap closed (unscheduled, after Days 15-16).** All three strategies
+are now constructible from configuration, which is what makes the project's
+central experiment — dense vs BM25 vs hybrid — runnable at all rather than an
+aspiration in `configs/default.yaml`. Measured on the query that failed above:
+`dense` does not retrieve Table 1, `bm25` and `hybrid` both do.
+
+- **The recorded refresh decision was wrong and is corrected.** `core/engine.py`
+  said "the engine owns the refresh, triggered by ingestion completing". The job
+  queue invalidated that before it was built — ingestion runs in an **RQ worker**,
+  a separate process sharing no memory with the API. A worker firing a refresh
+  would rebuild an index inside itself and exit. Deferring the implementation is
+  what stopped this being written wrong.
+- **Currency is established by asking, not by being told.**
+  `core/retrieval/corpus.py`'s `LexicalIndex` compares a two-aggregate
+  fingerprint of the chunk table against the one its index was built from, and
+  rebuilds only on a difference. Cross-process correct with no pub/sub, no shared
+  cache, and no invalidation message that can be dropped while a worker restarts.
+  The costs are stated rather than hidden: a rebuild is O(corpus) and blocks the
+  request that triggers it, which is right at a benchmark-sized corpus and wrong
+  at a scale this project does not target.
+- **The fingerprint counts only `ready` papers**, matching `list_corpus` exactly.
+  A paper mid-ingest has chunk rows but no vectors, so indexing its text
+  lexically would let a hybrid query rank a passage the dense half cannot find.
+- **One connection pool per process.** `core/services.py` owns it and the API's
+  dependency layer resolves through it, so the lexical index and the request
+  handlers cannot end up on different pools.
+- **A test-harness landmine, found and disarmed.** `tests/unit/test_registry.py`
+  cleared the global registry after each test and never restored it —
+  registrations are import side effects, so nothing recreated them. Every test
+  file sorting after it saw an empty registry. It had gone unnoticed because no
+  later test resolved a component by name until now; `registry._isolated()`
+  replaces the clear-and-abandon, and a non-empty assertion in
+  `tests/unit/test_services.py` is what would catch it recurring.
+
 **Next up:** Day 17 — literature review via the research crew (planner →
 parallel per-paper researchers → synthesis → critique) and
 `POST /v1/literature-review` as a job. It is configuration of the Day-14
@@ -555,8 +591,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 802 tests passing locally (plus all 21 `postgres`-marked tests green
-against a live PostgreSQL 18), 122 files
+commit: 821 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 125 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
