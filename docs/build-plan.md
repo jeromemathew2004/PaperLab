@@ -75,7 +75,76 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 12 — `core/generation/` and `core/engine.py`: the
+**Last completed:** Day 13 — `core/agents/`: the shared `ResearchState` and
+`TraceEvent`, the two tools that genuinely wrap something (`search_papers`,
+`fetch_paper_metadata`), and the three specialist agents — `RetrievalAgent`
+(retrieve → rerank → grade → rewrite, as a LangGraph loop), `SynthesisAgent` and
+`CritiqueAgent`. Three new prompt files. 73 unit tests; 618 green overall.
+
+Decisions worth not re-litigating:
+
+- **Two of ADR-0010's four tools are the interfaces themselves.**
+  `retrieve_chunks` and `rerank` *are*
+  `Retriever.retrieve` / `Reranker.rerank`, called directly by the agent that
+  needs them. A function forwarding its arguments to one method and returning
+  the result unchanged is indirection with a docstring; the ADR's actual
+  requirement — tools are deterministic wrappers over the existing modules
+  rather than a parallel implementation — is met by calling those modules.
+  `search_papers` and `fetch_paper_metadata` are in `tools.py` because they do
+  wrap something: lifting a chunk ranking to a paper ranking, and owning the
+  session so an ORM row never escapes into an agent that would touch a detached
+  attribute three nodes later.
+- **`search_papers` ranks a paper by its single best chunk, not by hit count.**
+  Counting hits rewards long and repetitive papers, and that length bias would
+  land directly in the orchestrator's fan-out width with nothing downstream to
+  correct it. It also aggregates over *retrieval* results rather than a SQL text
+  match, so the system keeps one definition of relevance — the one being
+  benchmarked.
+- **The grade is over the passage set, not per passage.** Per-chunk grading is
+  the textbook shape and costs one model call per candidate; set-level grading
+  costs one per attempt. With a 3B local default and a per-run budget that is
+  the difference between a usable loop and an unusable one, and the decision the
+  grade drives — search again, or stop — is a property of the set anyway.
+- **The reranker ranks against the original task, never the rewritten query.**
+  The rewrite is a retrieval device: it exists to *find* passages the user's
+  phrasing missed. What the passages must finally be good for is the question
+  that was asked. Ranking against the rewrite would let each attempt optimize
+  for the query the previous attempt invented.
+- **`SynthesisAgent` answers with `prompts/qa.yaml` — the linear pipeline's own
+  prompt, not a variant.** ADR-0010 promises the project can measure whether
+  agents help; a comparison in which the strategies also differ by prompt
+  measures a confounded pair of changes. Holding the prompt fixed makes the
+  linear/agentic difference exactly what the agent layer does. The refusal
+  sentence is imported rather than restated for the same reason: two spellings
+  of one refusal would read as a difference between strategies.
+- **The critique agent checks invented citations arithmetically, before the
+  model call.** A marker naming a passage that was never supplied is decidable
+  by counting, and a critic that misses invented references is worse than no
+  critic because it launders them. The model call is only for what arithmetic
+  cannot see: a claim citing a real passage that does not support it. The two
+  checks are conjunctive.
+- **The agent's only bound is the attempt cap.** No wall clock, no tool-call
+  budget: those are per-*run* limits spanning every agent in a fan-out, and they
+  belong to the orchestrator that owns the run (Day 14). An agent enforcing its
+  own share of a budget it cannot see would be guessing at it. Likewise a failed
+  structured call propagates — partial failure across a fan-out is the
+  orchestrator's to handle, and a specialist that cannot reach its model has no
+  partial result to report.
+- **`findings` and `trace` carry `operator.add` reducers.** The orchestrator
+  fans specialists out in parallel, and a LangGraph key without a reducer raises
+  `InvalidUpdateError` on the second concurrent write rather than merging. Pinned
+  by a two-writer graph in `tests/unit/agents/test_state.py`, because that
+  failure would otherwise surface on Day 14 as a mysterious parallel-execution
+  error.
+
+**Unverified against a real model.** Every agent test stubs the provider, so
+what is proven is control flow — when the loop searches again, what it searches
+with, what it costs — not that `llama3.2:3b` grades passages sensibly or rewrites
+a query usefully. Day 11 established that a 3B model honours a Pydantic schema,
+which is the mechanism these depend on; whether its *judgement* is good enough is
+a Day 14 integration question and ultimately a Day 20-21 measurement.
+
+**Previously (Day 12):** `core/generation/` and `core/engine.py`: the
 `prompts/*.yaml` loader, the `Answer`/`Citation` types, the `PipelineStrategy`
 ABC, `LinearPipeline` (registered `linear`) as a LangGraph graph, and the
 `RAGEngine` facade.
@@ -254,15 +323,14 @@ half-working. `rag ingest` needs PostgreSQL and has **not been run end to end**;
 `rag ask` is verified against an empty index and returns the deterministic
 refusal correctly.
 
-**Next up:** Day 13 — the agent layer's foundation: deterministic non-LLM tools
-over the existing `core/` modules (`search_papers`, `retrieve_chunks`, `rerank`,
-`fetch_paper_metadata`), the shared `ResearchState`, and the specialist agents
-(`RetrievalAgent` with its retrieve → grade → rewrite loop, `SynthesisAgent`,
-`CritiqueAgent`). What is in place for it: `LinearPipeline` establishes the
-LangGraph node/state idiom the agents extend, `supports_tools` is a real probed
-capability (and `llama3.2:3b` reports `tools`, so the tool-calling branch is
-testable locally), and `structured()` is confirmed working on a 3B model —
-which is what the retrieval grade and the supervisor's routing depend on.
+**Next up:** Day 14 — the supervisor (enum-constrained intent routing) and the
+research orchestrator (decomposition, parallel fan-out, budget caps,
+partial-failure handling, agent-trace emission), registering `agentic` alongside
+`linear`. What is in place for it: the three specialists, `ResearchState` with
+its reducers already proven to merge concurrent writes, `LinearPipeline` as the
+LangGraph node/state idiom, `supports_tools` as a real probed capability (and
+`llama3.2:3b` reports `tools`), and `structured()` confirmed working on a 3B
+model — which is what the supervisor's routing depends on.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -282,7 +350,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 545 tests passing (57 integration tests deselected), 89 files
+commit: 618 tests passing (57 integration tests deselected), 106 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -387,10 +455,24 @@ that download model weights or call a live LLM. Both sets are also marked
   against a real `llama3.2:3b`** — see "Current position" for what that run
   proved that the unit suite could not.
 
+- **Day 12** — `core/generation/` + `core/engine.py`: the `prompts/*.yaml`
+  loader, `Answer`/`Citation`, the `PipelineStrategy` ABC, `LinearPipeline`
+  (registered `linear`) as a LangGraph graph, and the `RAGEngine` facade. 8
+  integration tests green against a real `llama3.2:3b`.
+
+- **Day 13** — `core/agents/`: `ResearchState`/`Finding`/`TraceEvent`,
+  `search_papers` + `fetch_paper_metadata`, and the three specialists —
+  `RetrievalAgent` (a LangGraph loop: retrieve → rerank → grade → rewrite,
+  bounded by an attempt cap), `SynthesisAgent` (the linear pipeline's own
+  prompt, deliberately) and `CritiqueAgent` (arithmetic invented-citation check
+  before the model call). Three prompt files: `retrieval_grade`, `query_rewrite`,
+  `critique`. 73 unit tests, every model call stubbed — see "Current position"
+  for what that leaves unproven.
+
 ### Not yet started
 
-Everything from Day 12 onward. No pipeline strategy, agent layer, API, frontend,
-or evaluation code exists yet — those directories are scaffolded with
+Everything from Day 14 onward. No supervisor, orchestrator, API, frontend, or
+evaluation code exists yet — those directories are scaffolded with
 docstring-only `__init__.py` files.
 
 ---
@@ -462,10 +544,10 @@ component ships one or two implementations behind a clean interface.
   `RAGEngine` facade.
   **Checkpoint:** `engine.ask()` works end to end on the linear path — the
   known-good baseline the agent layer is measured against.
-- **Day 13** Agent layer foundation — deterministic tools over the existing
-  `core/` modules (`search_papers`, `retrieve_chunks`, `rerank`,
-  `fetch_paper_metadata`), `ResearchState`, and the specialist agents:
-  `RetrievalAgent` (retrieve → grade → rewrite loop), `SynthesisAgent`,
+- **Day 13** ✅ Agent layer foundation — `ResearchState`, the tools that wrap
+  something (`search_papers`, `fetch_paper_metadata`; `retrieve_chunks` and
+  `rerank` are the interfaces themselves), and the specialist agents:
+  `RetrievalAgent` (retrieve → rerank → grade → rewrite loop), `SynthesisAgent`,
   `CritiqueAgent`.
 - **Day 14** Supervisor (enum-constrained intent routing) + Research
   Orchestrator (decomposition, parallel fan-out, budget caps, partial-failure
