@@ -39,7 +39,7 @@ from langgraph.graph import END, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
-from core.agents.state import Finding, TraceEvent
+from core.agents.state import Finding
 from core.generation.citations import render_context
 from core.generation.prompts import Prompt, load_prompt
 from core.llm.base import LLMProvider
@@ -48,6 +48,7 @@ from core.reranking.base import DEFAULT_TOP_N, Reranker
 from core.retrieval.base import Retriever
 from core.retrieval.hybrid import DEFAULT_CANDIDATE_K
 from core.retrieval.vector_store.base import SearchResult
+from core.trace import TraceEvent
 
 __all__ = [
     "AGENT_NAME",

@@ -23,22 +23,31 @@ later without changing these signatures.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from core.agents.critique import CritiqueAgent
+from core.agents.orchestrator import ResearchOrchestrator
+from core.agents.pipeline import AgenticPipeline
+from core.agents.retrieval import RetrievalAgent
+from core.agents.synthesis import SynthesisAgent
 from core.chunking.recursive import RecursiveChunker
 from core.db.session import build_engine as build_db_engine
 from core.db.session import build_session_factory
 from core.db.unit_of_work import sqlalchemy_unit_of_work
 from core.embeddings.embedder import Embedder
 from core.engine import RAGEngine
+from core.generation.base import PipelineStrategy
 from core.generation.linear import LinearPipeline
 from core.ingestion import IngestionService
 from core.llm.base import LLMProvider
 from core.parser.loader import PdfLoader
+from core.registry import RegistryError, available
 from core.registry import get as get_registered
+from core.reranking.base import Reranker
 from core.retrieval.base import Retriever
 from core.retrieval.dense import DenseRetriever
 from core.retrieval.vector_store.base import VectorStore
@@ -49,7 +58,10 @@ __all__ = [
     "build_embedder",
     "build_engine",
     "build_ingestion_service",
+    "build_pipeline",
     "build_provider",
+    "build_reranker",
+    "build_retriever",
     "build_vector_store",
 ]
 
@@ -94,6 +106,19 @@ class AppSettings(BaseSettings):
     )
     llm_provider: str = Field(default="ollama", description="A registered LLM provider.")
     llm_model: str = Field(default="llama3.2:3b", description="Model id for that provider.")
+
+    pipeline: str = Field(
+        default="linear",
+        description="A registered pipeline strategy: 'linear' or 'agentic'. Linear by "
+        "default because it is the known-good path and costs one model call; agentic "
+        "costs several and is the thing being measured against it (ADR-0010).",
+    )
+    critique: bool = Field(
+        default=True,
+        description="Whether the agentic pipeline reviews its own answer. Off drops the "
+        "critique agent, which is the first cut in the triage order -- so making that cut "
+        "is a configuration change rather than a code change. Ignored by 'linear'.",
+    )
 
     def ensure_directories(self) -> None:
         """Create the configured directories if they do not exist.
@@ -172,16 +197,81 @@ def build_retriever(settings: AppSettings) -> Retriever:
     return DenseRetriever(build_vector_store(settings))
 
 
+def build_reranker(settings: AppSettings) -> Reranker | None:
+    """Resolve the configured reranker, or ``None`` when none is configured.
+
+    Unset is a supported configuration rather than a degraded one: running with
+    and without a reranker is one of the comparisons the evaluation harness
+    makes.
+    """
+    if settings.reranker is None:
+        return None
+    reranker_class = get_registered("reranking", settings.reranker)
+    reranker: Reranker = reranker_class()
+    return reranker
+
+
+def build_pipeline(settings: AppSettings) -> PipelineStrategy:
+    """Assemble the configured pipeline strategy.
+
+    A table of builders rather than ``registry.get("pipeline", name)()``: the
+    registry resolves a *name to a class*, and these two classes take entirely
+    different constructor arguments -- one takes a retriever and a provider, the
+    other takes an orchestrator holding three agents. Assembling them is the
+    composition root's job, which is what this module is. The registry still
+    owns the vocabulary, so an unknown name is reported against the same list
+    configuration is validated by.
+
+    Raises:
+        RegistryError: If ``settings.pipeline`` names no registered strategy.
+    """
+    builder = _PIPELINE_BUILDERS.get(settings.pipeline)
+    if builder is None:
+        raise RegistryError(
+            f"Unknown pipeline strategy {settings.pipeline!r}. Available: {available('pipeline')}."
+        )
+    return builder(settings)
+
+
 def build_engine(settings: AppSettings) -> RAGEngine:
-    """Assemble the question-answering path: retriever → reranker → provider."""
-    reranker = None
-    if settings.reranker is not None:
-        reranker_class = get_registered("reranking", settings.reranker)
-        reranker = reranker_class()
-    return RAGEngine(
-        LinearPipeline(
-            build_retriever(settings),
-            build_provider(settings),
-            reranker=reranker,
+    """Assemble the question-answering path behind the configured strategy."""
+    return RAGEngine(build_pipeline(settings))
+
+
+def _build_linear(settings: AppSettings) -> PipelineStrategy:
+    """Retrieve → rerank → generate → cite, in one pass."""
+    return LinearPipeline(
+        build_retriever(settings),
+        build_provider(settings),
+        reranker=build_reranker(settings),
+    )
+
+
+def _build_agentic(settings: AppSettings) -> PipelineStrategy:
+    """Supervisor-free research run: plan → fan out → merge → synthesize → critique.
+
+    Every agent shares one provider. Pointing the planner or the grader at a
+    larger model is a real deployment option (ADR-0009 exists so it is a config
+    edit), but it needs a second set of provider settings, so it lands with the
+    YAML pipeline configuration in Phase 4 rather than as an environment
+    variable nobody would find.
+    """
+    provider = build_provider(settings)
+    return AgenticPipeline(
+        ResearchOrchestrator(
+            RetrievalAgent(
+                build_retriever(settings),
+                provider,
+                reranker=build_reranker(settings),
+            ),
+            SynthesisAgent(provider),
+            provider,
+            critique=CritiqueAgent(provider) if settings.critique else None,
         )
     )
+
+
+_PIPELINE_BUILDERS: dict[str, Callable[[AppSettings], PipelineStrategy]] = {
+    "linear": _build_linear,
+    "agentic": _build_agentic,
+}

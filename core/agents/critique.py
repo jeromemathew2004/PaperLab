@@ -28,11 +28,11 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
-from core.agents.state import TraceEvent
 from core.generation.citations import CITATION_PATTERN, render_context
 from core.generation.prompts import Prompt, load_prompt
 from core.llm.base import LLMProvider
 from core.retrieval.vector_store.base import SearchResult
+from core.trace import TraceEvent
 
 __all__ = ["AGENT_NAME", "CRITIQUE_PROMPT_ID", "ClaimReview", "Critique", "CritiqueAgent"]
 

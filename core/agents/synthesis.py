@@ -24,13 +24,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from core.agents.state import TraceEvent
 from core.generation.answer import Citation
 from core.generation.citations import extract_citations, render_context
 from core.generation.linear import NO_CONTEXT_ANSWER, QA_PROMPT_ID
 from core.generation.prompts import Prompt, load_prompt
 from core.llm.base import LLMProvider
 from core.retrieval.vector_store.base import SearchResult
+from core.trace import TraceEvent
 
 __all__ = ["AGENT_NAME", "Synthesis", "SynthesisAgent"]
 

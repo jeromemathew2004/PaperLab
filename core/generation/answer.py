@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from core.chunking.chunk import Chunk
 from core.retrieval.vector_store.base import SearchResult
+from core.trace import TraceEvent
 
 __all__ = ["Answer", "Citation"]
 
@@ -79,6 +80,13 @@ class Answer:
 
     final_prompt: str = ""
     """The exact user-side prompt sent to the model, chunks and all."""
+
+    trace: tuple[TraceEvent, ...] = ()
+    """Every step a multi-turn run took. Empty for the linear pipeline, which
+    needs none: one model call means :attr:`final_prompt` already *is* the
+    record of what the model saw. An agentic run has no single prompt, so this
+    is its equivalent -- and without it Faithfulness over such a run is not
+    computable (``docs/adr/0010-multi-agent-architecture.md``)."""
 
     metadata: dict[str, str] = field(default_factory=dict)
     """Provenance of the run -- pipeline strategy, provider, model, prompt

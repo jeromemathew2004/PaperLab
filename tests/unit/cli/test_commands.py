@@ -25,6 +25,7 @@ from core.ingestion import IngestionResult
 from core.llm.base import LLMUnavailableError
 from core.parser.document import SectionKind
 from core.retrieval.vector_store.base import SearchResult
+from core.trace import TraceEvent
 
 runner = CliRunner()
 CHECKSUM = "a" * 64
@@ -77,8 +78,9 @@ class StubIngestionService:
 
 
 class StubEngine:
-    def __init__(self, answer: Answer | Exception) -> None:
+    def __init__(self, answer: Answer | Exception, *, strategy_name: str = "linear") -> None:
         self._answer = answer
+        self.strategy_name = strategy_name
 
     def ask(self, question: str, **kwargs: object) -> Answer:
         if isinstance(self._answer, Exception):
@@ -255,6 +257,57 @@ class TestAskCommand:
         monkeypatch.setattr(ask_module, "build_engine", lambda _s: StubEngine(answer))
         assert "retrieved" not in runner.invoke(build_app(), ["ask", "How?"]).output
         assert "retrieved" in runner.invoke(build_app(), ["ask", "How?", "--timing"]).output
+
+    def test_timing_names_the_strategy_that_answered(
+        self, monkeypatch: pytest.MonkeyPatch, answer: Answer
+    ) -> None:
+        """Two strategies answer the same question; which one did is not obvious
+        from the answer alone."""
+        engine = StubEngine(answer, strategy_name="agentic")
+        monkeypatch.setattr(ask_module, "build_engine", lambda _s: engine)
+
+        outcome = runner.invoke(build_app(), ["ask", "How?", "--timing"])
+
+        assert "agentic" in outcome.output
+
+    def test_the_trace_can_be_shown(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        traced = Answer(
+            question="How?",
+            text="An answer.",
+            trace=(
+                TraceEvent(agent="orchestrator", step="plan", detail={"tasks": "2"}),
+                TraceEvent(agent="retrieval", step="retrieve", detail={"query": "How?"}),
+            ),
+        )
+        monkeypatch.setattr(ask_module, "build_engine", lambda _s: StubEngine(traced))
+
+        outcome = runner.invoke(build_app(), ["ask", "How?", "--trace"])
+
+        assert "orchestrator/plan" in outcome.output
+        assert "retrieval/retrieve" in outcome.output
+
+    def test_a_linear_answer_says_why_it_has_no_trace(
+        self, monkeypatch: pytest.MonkeyPatch, answer: Answer
+    ) -> None:
+        monkeypatch.setattr(ask_module, "build_engine", lambda _s: StubEngine(answer))
+
+        outcome = runner.invoke(build_app(), ["ask", "How?", "--trace"])
+
+        assert "No trace" in outcome.output
+
+    def test_the_strategy_flag_reaches_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """`--pipeline agentic` is how the two strategies are compared by hand."""
+        seen: dict[str, str] = {}
+
+        def capture(settings: object) -> StubEngine:
+            seen["pipeline"] = getattr(settings, "pipeline", "")
+            return StubEngine(Answer(question="How?", text="An answer."))
+
+        monkeypatch.setattr(ask_module, "build_engine", capture)
+
+        runner.invoke(build_app(), ["ask", "How?", "--pipeline", "agentic"])
+
+        assert seen["pipeline"] == "agentic"
 
     def test_an_unavailable_model_fails_with_its_own_message(
         self, monkeypatch: pytest.MonkeyPatch

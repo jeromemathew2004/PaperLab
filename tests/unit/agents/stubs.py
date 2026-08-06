@@ -21,6 +21,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from core.agents.retrieval import RetrievalAgent
+from core.agents.state import Finding
 from core.chunking.chunk import Chunk, make_chunk_id
 from core.db import models
 from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
@@ -192,6 +194,50 @@ class ScriptedProvider(LLMProvider):
                 f"{schema.__name__}."
             )
         return response
+
+
+class StubRetrievalAgent(RetrievalAgent):
+    """Answers with a scripted finding per sub-task.
+
+    Subclasses the real agent so mypy holds the signature, but replaces
+    ``run`` outright: the orchestrator tests are about fan-out, merging and
+    failure handling, and scripting the agent's internal loop through them
+    would make a break ambiguous about which layer moved.
+    """
+
+    def __init__(
+        self,
+        by_task: dict[str, Sequence[SearchResult]] | None = None,
+        *,
+        default: Sequence[SearchResult] = (),
+        fail_on: Sequence[str] = (),
+        error: Exception | None = None,
+        sufficient: bool = True,
+    ) -> None:
+        self._by_task = {task: tuple(found) for task, found in (by_task or {}).items()}
+        self._default = tuple(default)
+        self._fail_on = set(fail_on)
+        self._error = error or RuntimeError("retrieval backend unavailable")
+        self._sufficient = sufficient
+        self.tasks: list[str] = []
+
+    def run(
+        self,
+        task: str,
+        *,
+        document_checksums: Sequence[str] | None = None,
+        sections: Sequence[SectionKind] | None = None,
+    ) -> Finding:
+        self.tasks.append(task)
+        if task in self._fail_on:
+            raise self._error
+        found = self._by_task.get(task, self._default)
+        return Finding(
+            task=task,
+            queries=(task,),
+            passages=found,
+            sufficient=self._sufficient and bool(found),
+        )
 
 
 class FakePaperRepository(PaperRepository):

@@ -24,6 +24,7 @@ def resolve_settings(
     retriever: str | None = None,
     reranker: str | None = None,
     llm_model: str | None = None,
+    pipeline: str | None = None,
     create_directories: bool = True,
 ) -> AppSettings:
     """Build settings from the environment, overridden by any flags given.
@@ -35,6 +36,7 @@ def resolve_settings(
         retriever: Overrides ``RETRIEVER``.
         reranker: Overrides ``RERANKER``.
         llm_model: Overrides ``LLM_MODEL``.
+        pipeline: Overrides ``PIPELINE``.
         create_directories: Create the configured directories if absent. A first
             run should not fail on a directory the user was never told to make.
 
@@ -52,6 +54,7 @@ def resolve_settings(
         "retriever": retriever,
         "reranker": reranker,
         "llm_model": llm_model,
+        "pipeline": pipeline,
     }
     settings = AppSettings(**{k: v for k, v in overrides.items() if v is not None})
     if create_directories:

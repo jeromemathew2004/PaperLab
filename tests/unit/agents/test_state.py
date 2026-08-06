@@ -10,6 +10,7 @@ is pinned here with the two-writer graph that provokes it.
 
 from __future__ import annotations
 
+import time
 from typing import cast
 
 from langgraph.graph import END, START, StateGraph
@@ -47,8 +48,14 @@ def initial_state() -> ResearchState:
         "question": "What is measured?",
         "document_checksums": None,
         "sections": None,
+        "deadline": time.monotonic() + 60,
         "tasks": ("first", "second"),
         "findings": [],
+        "passages": (),
+        "text": "",
+        "citations": (),
+        "prompt": "",
+        "critique": None,
         "trace": [],
     }
 

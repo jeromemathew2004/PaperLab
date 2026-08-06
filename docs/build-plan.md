@@ -75,7 +75,61 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 13 — `core/agents/`: the shared `ResearchState` and
+**Last completed:** Day 14 — the supervisor, the research orchestrator, and
+`agentic` registered alongside `linear`. `core/trace.py`, `Answer.trace`,
+`AgenticPipeline`, `core/services.py` building either strategy, and
+`rag ask --pipeline agentic --trace`. 706 tests green.
+
+✅ **Checkpoint met, structurally.** The same question is answerable through
+both strategies through one interface: `RAGEngine` holds a `PipelineStrategy`,
+`build_pipeline()` returns either from one setting, and the CLI switches with a
+flag. The trace travels on the `Answer` — persisted to a table once the `Query`
+row exists (Day 22), returned by the API from Days 15-16.
+
+Decisions worth not re-litigating:
+
+- **`TraceEvent` lives in `core/trace.py`, not in `core/agents/`.** An `Answer`
+  carries a trace, so putting the type under `core/agents/` would make
+  `core/generation/` import the agent package to describe its own audit record.
+  That is the wrong direction and it would quietly break the triage order's last
+  resort: shipping `linear` alone has to mean *not importing* the agent package,
+  not unpicking it from one. `core/agents/state.py` re-exports the name so
+  agent code still reads as if it owned it.
+- **Merging is round-robin across findings, capped at `DEFAULT_TOP_N`.**
+  Concatenating in task order would let the first sub-task fill the prompt and
+  the last contribute nothing, which makes decomposition actively *harmful* —
+  the question answered from a subset of one part of itself. The cap is the
+  linear pipeline's own width, so a single-task agentic run shows the model
+  exactly as many passages as `linear` does and the comparison stays about
+  which passages were found rather than how many were shown.
+- **A failed sub-task is a `Finding` with an `error`, not an exception.** One
+  branch raising must not lose the others' work, so the fan-out node catches and
+  the answer is built from what succeeded, with `partial` on the answer metadata
+  saying so. The single exception is `LLMUnavailableError`, which is re-raised:
+  synthesis needs the same provider, so swallowing it would produce a confident
+  answer about nothing.
+- **The deadline can skip retrieval and critique, never synthesis.** A run that
+  times out into silence is not a result; a late answer is.
+- **`build_pipeline()` is a table of builders, not `registry.get(...)()`.** The
+  registry resolves a name to a *class*, and the two classes take entirely
+  different constructor arguments — one a retriever and a provider, the other an
+  orchestrator holding three agents. Assembling them is the composition root's
+  job. The registry still owns the vocabulary, so an unknown name is reported
+  against the list configuration is validated by, and a test pins that the
+  builder table and the registry never drift apart.
+- **The supervisor is built but not yet branched on.** Two of its three
+  destinations do not exist (literature review Day 17, comparison Day 18). It
+  classifies and the classification is recorded; every request is still served
+  through the QA path. That is honest — the user gets a cited answer to what
+  they asked — where refusing a request the platform could partly serve is not.
+- **`linear` stays the default.** It is the known-good path and costs one model
+  call; `agentic` costs several and is the thing being measured against it.
+
+**Still unverified against a real model**, exactly as after Day 13: every agent
+test scripts the provider, so what is proven is control flow, not whether a 3B
+model plans, grades or reviews sensibly. That is a Day 20-21 measurement.
+
+**Previously (Day 13):** `core/agents/`: the shared `ResearchState` and
 `TraceEvent`, the two tools that genuinely wrap something (`search_papers`,
 `fetch_paper_metadata`), and the three specialist agents — `RetrievalAgent`
 (retrieve → rerank → grade → rewrite, as a LangGraph loop), `SynthesisAgent` and
@@ -323,14 +377,16 @@ half-working. `rag ingest` needs PostgreSQL and has **not been run end to end**;
 `rag ask` is verified against an empty index and returns the deterministic
 refusal correctly.
 
-**Next up:** Day 14 — the supervisor (enum-constrained intent routing) and the
-research orchestrator (decomposition, parallel fan-out, budget caps,
-partial-failure handling, agent-trace emission), registering `agentic` alongside
-`linear`. What is in place for it: the three specialists, `ResearchState` with
-its reducers already proven to merge concurrent writes, `LinearPipeline` as the
-LangGraph node/state idiom, `supports_tools` as a real probed capability (and
-`llama3.2:3b` reports `tools`), and `structured()` confirmed working on a 3B
-model — which is what the supervisor's routing depends on.
+**Next up:** Days 15-16 — the FastAPI layer: health/ready, papers
+upload (async via RQ+Redis) / list / get / chunks / delete, `POST /v1/query`
+with SSE streaming, `GET /v1/jobs/{id}`, API-key auth and rate limiting on
+LLM-calling routes. `api/` follows the conventional FastAPI shape internally
+(`routers/`, `schemas/`, `middleware/`, `exceptions/`, `services/`,
+`dependencies.py`, `config.py`) and stays a thin HTTP surface: every request
+delegates to `core/services.py`, which is why the CLI and the API cannot
+diverge. What is in place for it: the composition root already returns finished
+services, both pipeline strategies resolve from one setting, and the `Answer`
+already carries everything a response needs.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -350,7 +406,7 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 618 tests passing (57 integration tests deselected), 106 files
+commit: 706 tests passing (57 integration tests deselected), 113 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed
@@ -469,11 +525,18 @@ that download model weights or call a live LLM. Both sets are also marked
   `critique`. 73 unit tests, every model call stubbed — see "Current position"
   for what that leaves unproven.
 
+- **Day 14** — `core/agents/supervisor.py` (enum-constrained intent routing),
+  `core/agents/orchestrator.py` (plan → parallel `Send` fan-out → merge →
+  synthesize → critique, with a `Budget` and partial-failure handling),
+  `core/agents/pipeline.py` registering `agentic`, `core/trace.py` +
+  `Answer.trace`, and `core/services.py` building either strategy from the
+  `pipeline` setting. Two prompt files: `supervisor`, `research_plan`. 88 more
+  unit tests.
+
 ### Not yet started
 
-Everything from Day 14 onward. No supervisor, orchestrator, API, frontend, or
-evaluation code exists yet — those directories are scaffolded with
-docstring-only `__init__.py` files.
+Everything from Day 15 onward. No API, frontend, or evaluation code exists yet —
+those directories are scaffolded with docstring-only `__init__.py` files.
 
 ---
 
@@ -549,11 +612,12 @@ component ships one or two implementations behind a clean interface.
   `rerank` are the interfaces themselves), and the specialist agents:
   `RetrievalAgent` (retrieve → rerank → grade → rewrite loop), `SynthesisAgent`,
   `CritiqueAgent`.
-- **Day 14** Supervisor (enum-constrained intent routing) + Research
+- **Day 14** ✅ Supervisor (enum-constrained intent routing) + Research
   Orchestrator (decomposition, parallel fan-out, budget caps, partial-failure
-  handling, agent-trace emission). Register `agentic` alongside `linear`.
-  **Checkpoint:** the same question answerable through both strategies, with
-  the agent trace persisted (ADR-0010).
+  handling, agent-trace emission). `agentic` registered alongside `linear`.
+  **Checkpoint met:** the same question is answerable through both strategies
+  behind one interface, selected by the `pipeline` setting or
+  `rag ask --pipeline`, with the trace on the `Answer` (ADR-0010).
 
 ### Week 3 — API, literature review, comparison, evaluation, experiments
 

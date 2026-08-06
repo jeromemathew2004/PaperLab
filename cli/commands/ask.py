@@ -47,12 +47,19 @@ def ask(
         typer.Option("--reranker", help="Registered reranker. Downloads weights on first use."),
     ] = None,
     llm_model: Annotated[str | None, typer.Option("--model", help="Override LLM_MODEL.")] = None,
+    pipeline: Annotated[
+        str | None,
+        typer.Option("--pipeline", help="'linear' (one pass) or 'agentic' (research run)."),
+    ] = None,
     show_sources: Annotated[
         bool, typer.Option("--sources/--no-sources", help="Print cited passages.")
     ] = True,
     show_timing: Annotated[bool, typer.Option("--timing", help="Print elapsed time.")] = False,
     show_prompt: Annotated[
         bool, typer.Option("--show-prompt", help="Print the exact prompt sent to the model.")
+    ] = False,
+    show_trace: Annotated[
+        bool, typer.Option("--trace", help="Print every step an agentic run took.")
     ] = False,
 ) -> None:
     """Ask a question against the indexed papers and print a cited answer."""
@@ -61,6 +68,7 @@ def ask(
         embedding_model=embedding_model,
         reranker=reranker,
         llm_model=llm_model,
+        pipeline=pipeline,
     )
     engine = build_engine(settings)
 
@@ -81,12 +89,36 @@ def ask(
     if show_prompt:
         typer.secho("--- prompt ---", fg=typer.colors.BRIGHT_BLACK)
         typer.echo(answer.final_prompt or "(no prompt — nothing was retrieved)")
+    if show_trace:
+        _print_trace(answer)
     if show_timing:
         typer.secho(
-            f"{elapsed:.2f}s · {len(answer.retrieved_chunks)} retrieved · "
+            f"{elapsed:.2f}s · {engine.strategy_name} · {len(answer.retrieved_chunks)} retrieved · "
             f"{len(answer.reranked_chunks)} in prompt · {settings.llm_model}",
             fg=typer.colors.BRIGHT_BLACK,
         )
+
+
+def _print_trace(answer: Answer) -> None:
+    """Show every step a multi-turn run took, in order.
+
+    Empty for ``linear``, which needs none -- one model call means the prompt
+    already is the record. This is what makes an agentic answer debuggable at
+    the terminal rather than only through the API.
+    """
+    if not answer.trace:
+        typer.secho(
+            "No trace — the linear pipeline records its single prompt instead.",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+        return
+
+    typer.secho("Trace", fg=typer.colors.BRIGHT_BLACK)
+    for event in answer.trace:
+        detail = " · ".join(f"{key}={value}" for key, value in event.detail.items() if value)
+        typer.secho(f"  {event.agent}/{event.step}", fg=typer.colors.CYAN, nl=not detail)
+        if detail:
+            typer.echo(f"  {detail}")
 
 
 def _print_sources(answer: Answer) -> None:
