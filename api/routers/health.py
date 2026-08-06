@@ -23,6 +23,7 @@ from sqlalchemy import text
 
 from api.dependencies import ApiSettingsDep, AppSettingsDep, get_queue, get_session_factory
 from core.registry import available
+from core.services import configured_providers
 
 __all__ = ["router"]
 
@@ -56,9 +57,19 @@ class ConfigResponse(BaseModel):
     retriever: str
     reranker: str | None
     llm_provider: str
-    llm_model: str
+    llm_model: str | None = Field(
+        default=None,
+        description="The configured model, or null when the provider's own free-tier "
+        "default is in use.",
+    )
     pipeline: str
     available: dict[str, list[str]]
+    llm_providers: dict[str, bool] = Field(
+        default_factory=dict,
+        description="Every registered provider mapped to whether its credentials are "
+        "present. Only the True ones can answer, so a client should offer only those. "
+        "Reports presence, never the key itself.",
+    )
 
 
 @router.get("/health", response_model=HealthResponse, summary="Liveness probe")
@@ -96,6 +107,7 @@ def config(app_settings: AppSettingsDep, api_settings: ApiSettingsDep) -> Config
             category: available(category)  # type: ignore[arg-type]
             for category in ("chunking", "embeddings", "retrieval", "reranking", "llm", "pipeline")
         },
+        llm_providers=configured_providers(),
     )
 
 

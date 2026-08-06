@@ -73,8 +73,16 @@ def unreachable(monkeypatch: pytest.MonkeyPatch) -> FakeClient:
 
 
 class TestRegistration:
-    def test_both_providers_are_registered(self) -> None:
-        assert registry.available("llm") == ["ollama", "openai_compatible"]
+    def test_every_bundled_provider_is_registered(self) -> None:
+        """Five names, two real implementations: ``openrouter`` and ``groq`` are
+        the compatible provider with an endpoint bound to them (ADR-0009)."""
+        assert registry.available("llm") == [
+            "gemini",
+            "groq",
+            "ollama",
+            "openai_compatible",
+            "openrouter",
+        ]
 
     def test_config_name_resolves_to_the_provider(self) -> None:
         assert registry.get("llm", "ollama") is OllamaProvider

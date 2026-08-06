@@ -25,13 +25,13 @@ declared here instead of discovered.
 
 from __future__ import annotations
 
-import os
 from urllib.parse import urlparse
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
 from core.llm.base import DEFAULT_TEMPERATURE, LLMProvider, LLMUnavailableError
+from core.llm.credentials import key_from_config as _key_from_config
 from core.registry import register
 
 __all__ = ["API_KEY_ENV_VAR", "OPENAI_BASE_URL", "OpenAICompatibleProvider"]
@@ -92,6 +92,7 @@ class OpenAICompatibleProvider(LLMProvider):
         *,
         base_url: str = OPENAI_BASE_URL,
         api_key: str | None = None,
+        api_key_env_var: str = API_KEY_ENV_VAR,
         temperature: float = DEFAULT_TEMPERATURE,
         supports_tools: bool = True,
     ) -> None:
@@ -102,10 +103,32 @@ class OpenAICompatibleProvider(LLMProvider):
             raise ValueError(f"temperature must not be negative; got {temperature}.")
         self._model = model
         self._base_url = base_url
-        self._api_key = api_key or os.environ.get(API_KEY_ENV_VAR) or _KEYLESS_PLACEHOLDER
+        self._api_key_env_var = api_key_env_var
+        self._api_key = api_key or _key_from_config(api_key_env_var) or _KEYLESS_PLACEHOLDER
         self._temperature = temperature
         self._supports_tools = supports_tools
         self._chat_model: BaseChatModel | None = None
+
+    @property
+    def api_key_env_var(self) -> str:
+        """Which environment variable this backend's key comes from.
+
+        Each service issues its own -- ``OPENROUTER_API_KEY``, ``GROQ_API_KEY``
+        -- even though they all speak one protocol. Exposed so the composition
+        root can report which providers are actually usable without hard-coding
+        that mapping a second time.
+        """
+        return self._api_key_env_var
+
+    @property
+    def has_credentials(self) -> bool:
+        """Whether a real key was found, as opposed to the keyless placeholder.
+
+        A self-hosted endpoint legitimately has no key, so this is not the same
+        question as "can this provider work" -- it is what lets a *hosted*
+        preset be reported as unconfigured rather than failing at first use.
+        """
+        return self._api_key != _KEYLESS_PLACEHOLDER
 
     @property
     def name(self) -> str:

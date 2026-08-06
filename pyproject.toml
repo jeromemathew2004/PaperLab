@@ -52,6 +52,7 @@ dependencies = [
   "redis>=8.1.0",
   "rq>=2.10.0",
   "sse-starlette>=3.4.8",
+  "langchain-google-genai>=4.3.2",
 ]
 
 [project.optional-dependencies]

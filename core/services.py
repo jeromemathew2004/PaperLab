@@ -47,6 +47,8 @@ from core.generation.base import PipelineStrategy
 from core.generation.linear import LinearPipeline
 from core.ingestion import IngestionService
 from core.llm.base import LLMProvider
+from core.llm.credentials import ProviderCredentials
+from core.llm.fallback import FallbackProvider
 from core.parser.loader import PdfLoader
 from core.registry import RegistryError, available
 from core.registry import get as get_registered
@@ -69,6 +71,7 @@ __all__ = [
     "build_reranker",
     "build_retriever",
     "build_vector_store",
+    "configured_providers",
     "lexical_index",
     "session_factory",
     "unit_of_work",
@@ -113,8 +116,33 @@ class AppSettings(BaseSettings):
         "default because the cross-encoder downloads ~2GB on first use, which is a "
         "poor surprise for someone running their first command.",
     )
-    llm_provider: str = Field(default="ollama", description="A registered LLM provider.")
-    llm_model: str = Field(default="llama3.2:3b", description="Model id for that provider.")
+    llm_provider: str = Field(
+        default="ollama",
+        description="A registered LLM provider: ollama, gemini, openrouter, groq, or "
+        "openai_compatible for any other endpoint speaking the OpenAI protocol. Ollama "
+        "by default because it needs no key and costs nothing.",
+    )
+    llm_model: str | None = Field(
+        default=None,
+        description="Model id for that provider. Unset uses the provider's own free-tier "
+        "reference model, which is declared once in the provider's module rather than "
+        "spread through the codebase -- so switching providers does not require also "
+        "knowing their model names.",
+    )
+    llm_base_url: str | None = Field(
+        default=None,
+        description="Endpoint for 'openai_compatible'. Required for a self-hosted vLLM, "
+        "LM Studio, LocalAI or Together/DeepInfra/Fireworks deployment; ignored by the "
+        "named presets, which carry their own.",
+    )
+    llm_fallbacks: list[str] = Field(
+        default_factory=list,
+        description="Provider names to try, in order, when the primary is rate-limited or "
+        'out of free quota. JSON list, e.g. ["groq", "ollama"]. A rate limit moves to the '
+        "next; a retired or paid-only model fails outright and never falls through. Ending "
+        "the chain at 'ollama' means exhausting every hosted quota degrades to a slower "
+        "local answer rather than to none.",
+    )
 
     pipeline: str = Field(
         default="linear",
@@ -160,16 +188,98 @@ def build_vector_store(settings: AppSettings) -> VectorStore:
     )
 
 
-def build_provider(settings: AppSettings) -> LLMProvider:
-    """Resolve and construct the configured LLM provider.
+def build_one_provider(
+    name: str, settings: AppSettings, *, model: str | None = None
+) -> LLMProvider:
+    """Construct a single named backend.
 
-    Not validated here: construction is cheap and offline by design, and an
-    entry point that only lists papers should not need a running model server.
-    Callers that are about to generate call ``validate()`` themselves.
+    Args:
+        name: A registered provider name.
+        settings: Platform configuration, for the endpoint and model overrides.
+        model: Model id. ``None`` uses the provider's own default, which each
+            provider module declares once -- so no model name is written down
+            anywhere else and switching provider does not mean also knowing its
+            catalogue.
+
+    Returns:
+        The provider, unvalidated. Construction is cheap and offline by design:
+        an entry point that only lists papers must not need a model server.
+
+    Raises:
+        RegistryError: If ``name`` is not a registered provider.
+        ValueError: If ``openai_compatible`` is chosen with no endpoint, which
+            would otherwise silently address OpenAI -- the exact bug that made
+            this layer provider-agnostic in name only.
     """
-    provider_class = get_registered("llm", settings.llm_provider)
-    provider: LLMProvider = provider_class(settings.llm_model)
+    provider_class = get_registered("llm", name)
+    options: dict[str, object] = {}
+    if model is not None:
+        options["model"] = model
+    # Resolved here rather than left to the provider's own os.environ fallback,
+    # because a key in .env -- where this project documents every other setting
+    # -- is invisible to that fallback. See core/llm/credentials.py.
+    env_var = getattr(provider_class, "API_KEY_ENV_VAR", None)
+    if env_var:
+        key = ProviderCredentials().for_env_var(env_var)
+        if key:
+            options["api_key"] = key
+    if name == "openai_compatible":
+        if not settings.llm_base_url:
+            raise ValueError(
+                "LLM_PROVIDER=openai_compatible needs LLM_BASE_URL -- the endpoint to talk "
+                "to. Use a named preset (openrouter, groq) to get one automatically, or "
+                "set LLM_BASE_URL for a self-hosted vLLM / LM Studio / LocalAI server."
+            )
+        options["base_url"] = settings.llm_base_url
+    provider: LLMProvider = provider_class(**options)
     return provider
+
+
+def build_provider(settings: AppSettings) -> LLMProvider:
+    """Resolve the configured provider, wrapped in a fallback chain if one is set.
+
+    The chain is what keeps a long evaluation alive across free-tier limits: a
+    rate-limited backend hands off to the next, while a retired or paid-only
+    model fails outright rather than cascading into something that bills.
+
+    Returns:
+        A single provider, or a :class:`~core.llm.fallback.FallbackProvider`
+        over the primary followed by ``llm_fallbacks``. Either way it is an
+        :class:`~core.llm.base.LLMProvider`, so nothing downstream can tell.
+    """
+    primary = build_one_provider(settings.llm_provider, settings, model=settings.llm_model)
+    if not settings.llm_fallbacks:
+        return primary
+    # Each fallback takes its own default model: the primary's id is meaningless
+    # to a different backend, and pinning one across providers is how a chain
+    # ends up requesting a model the next service has never heard of.
+    chain = [primary] + [build_one_provider(name, settings) for name in settings.llm_fallbacks]
+    return FallbackProvider(chain)
+
+
+def configured_providers() -> dict[str, bool]:
+    """Which registered providers have the credentials they need.
+
+    Returns:
+        Every registered provider name mapped to whether it could serve now.
+        Ollama and a self-hosted ``openai_compatible`` endpoint need no key and
+        report ``True``; hosted presets report whether their key is set.
+
+    Registration itself stays unconditional, and that is deliberate. Registering
+    only credentialed providers would make the registry's contents depend on the
+    environment -- so a test's outcome would depend on whether a developer
+    happened to have a key exported, and CI and a laptop would disagree about
+    what exists. The vocabulary is fixed; *usability* is what varies, and that is
+    what this reports. ``GET /v1/config`` surfaces it so a client offers only
+    backends that can actually answer.
+    """
+    credentials = ProviderCredentials()
+    usable: dict[str, bool] = {}
+    for name in available("llm"):
+        provider_class = get_registered("llm", name)
+        env_var = getattr(provider_class, "API_KEY_ENV_VAR", None)
+        usable[name] = bool(credentials.for_env_var(env_var)) if env_var else True
+    return usable
 
 
 @lru_cache(maxsize=1)

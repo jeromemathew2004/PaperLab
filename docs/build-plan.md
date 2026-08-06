@@ -610,7 +610,34 @@ the QA path's proven completion+regex approach; or keep structured output and
 move citations into a per-section field so the model is never doing two things
 in one string.
 
-**Next up:** that decision, then Day 18 — paper comparison + `POST /v1/compare`.
+**That decision is made and the blocker is cleared** (ADR-0009 amendment,
+2026-08-07). It was the model, not the design.
+
+The provider abstraction existed from Day 11 but stopped at the configuration
+edge: `build_provider()` never passed a `base_url`, so `openai_compatible`
+always reached OpenAI and OpenRouter needed hand-written Python. Now
+`openrouter` and `groq` are named presets over the same class, `gemini` is a
+native provider (the worked example that a new vendor is one class), keys resolve
+from `.env` like every other setting, and `LLM_FALLBACKS` chains backends.
+
+**Failures are classified, and only one kind cascades.** A spent quota is
+retryable elsewhere; a retired or paid-only model is not, because cascading on
+"this model is gone" is how a free-tier configuration starts billing. Anything
+unrecognised is treated as not-retryable — the failure mode is a run that stops,
+never one that spends.
+
+**Every reference model was verified by calling it**, which mattered:
+`gemini-2.5-flash` is retired for new keys while still being *listed*, and Groq's
+`llama-3.3-70b-versatile` answers completions but rejects `json_schema` — which
+would have broken every agentic path while simple QA looked healthy. The defaults
+are `gemini-flash-latest` (an alias, so it cannot rot),
+`nvidia/nemotron-3-ultra-550b-a55b:free`, and `openai/gpt-oss-120b`.
+
+**The Day-17 failure re-run on a larger free model:** zero citations became
+**five**, and no common findings became two substantive ones. Same corpus, same
+prompt, same code, one environment variable. Day 18 is unblocked.
+
+**Next up:** Day 18 — paper comparison + `POST /v1/compare`.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -630,8 +657,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 860 tests passing locally (plus all 27 `postgres`-marked tests green
-against a live PostgreSQL 18), 128 files
+commit: 899 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 135 files
 type-checked, no lint findings.
 
 Contributors who would rather not adopt `uv` can install from the committed

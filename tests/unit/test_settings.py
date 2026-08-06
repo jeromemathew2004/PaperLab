@@ -23,9 +23,16 @@ from pydantic_settings import BaseSettings
 from api.config import ApiSettings
 from core.db.session import DatabaseSettings, normalize_database_url
 from core.jobs import QueueSettings
+from core.llm.credentials import ProviderCredentials
 from core.services import AppSettings
 
-SETTINGS_CLASSES = [ApiSettings, AppSettings, DatabaseSettings, QueueSettings]
+SETTINGS_CLASSES = [
+    ApiSettings,
+    AppSettings,
+    DatabaseSettings,
+    ProviderCredentials,
+    QueueSettings,
+]
 """Every ``BaseSettings`` subclass the application ships.
 
 Listed explicitly rather than discovered by walking subclasses: a new settings

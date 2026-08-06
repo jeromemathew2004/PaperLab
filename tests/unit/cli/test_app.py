@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 from cli.app import COMMAND_MODULES, build_app
 from cli.context import resolve_settings
+from core.services import build_one_provider
 
 runner = CliRunner()
 
@@ -61,7 +62,12 @@ class TestSettingsResolution:
             chroma_dir=tmp_path / "chroma",
         )
         assert settings.embedding_model == "bge-small"
-        assert settings.llm_model == "llama3.2:3b"
+        assert settings.llm_provider == "ollama"
+        # Unset rather than a literal: each provider declares its own free-tier
+        # default, so no model name is written down outside the provider module
+        # and switching provider does not mean also knowing its catalogue.
+        assert settings.llm_model is None
+        assert build_one_provider("ollama", settings).model_id == "llama3.2:3b"
 
     def test_the_environment_supplies_paths(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

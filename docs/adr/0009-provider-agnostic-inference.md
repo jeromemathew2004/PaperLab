@@ -98,3 +98,81 @@ vary) mean the provider cannot promise uniform behavior across every backend.
 Accepted: the interface is honest about capability rather than pretending
 parity, and the fallback path keeps the system functional on a reduced
 backend.
+
+---
+
+## Amendment (2026-08-07): named presets, Gemini, and a fallback chain
+
+The decision above held; its *implementation* did not reach configuration. Three
+gaps, found by trying to use it:
+
+**1. The wire-protocol provider could not be pointed anywhere.**
+`build_provider()` constructed `OpenAICompatibleProvider(model)` and passed no
+`base_url`, so every config-driven run reached `api.openai.com` whatever was
+intended. Reaching OpenRouter required writing Python. The class was
+provider-agnostic; the configuration path was not.
+
+Named presets fix it: `openrouter` and `groq` are that same class with an
+endpoint and key variable bound to a registry name — no protocol code, the same
+pattern `BgeSmallEmbedder` uses for a checkpoint. `LLM_BASE_URL` covers anything
+else speaking the protocol (Together AI, DeepInfra, Fireworks, self-hosted vLLM /
+LM Studio / LocalAI), and `openai_compatible` now *requires* it rather than
+silently defaulting to OpenAI.
+
+**2. A new vendor needed a worked example.** `GeminiProvider` is it: a class
+implementing one interface, and nothing outside its module and the composition
+root knows Gemini exists. Native rather than through Google's OpenAI-compatible
+shim, because that shim lags on structured output — which the supervisor, the
+retrieval grader and the review synthesiser all depend on — and reshapes error
+responses, which would defeat the classification below. Anthropic lands the same
+way.
+
+**3. Keys were read from `os.environ` only**, while every other setting in the
+project is read from the environment *and* `.env`. A key written where the
+documentation says to put it was invisible. Providers now resolve credentials
+through the same edge as everything else.
+
+### Failures are classified, and only one kind cascades
+
+Free tiers run out mid-run, so a chain of backends keeps a long evaluation
+alive. But cascading on the wrong error is how a free-tier configuration starts
+billing someone. So `core/llm/errors.py` splits them:
+
+* `LLMRateLimitError` — spent quota or burst limit. **Retryable elsewhere**, and
+  the only condition `FallbackProvider` moves on from.
+* `LLMModelUnavailableError` — retired, renamed, or behind a paid plan. **Never
+  retried**, because "this model is gone" is not a reason to try a different
+  one.
+
+Anything unrecognised is treated as *not* retryable: the failure mode is a run
+that stops, never one that spends. `insufficient_quota` is classified as
+unavailable rather than rate-limited for the same reason — it is a billing state
+no retry clears.
+
+`LLM_FALLBACKS` is an ordered list, and ending it at `ollama` means exhausting
+every hosted free tier degrades to a slower local answer rather than to none.
+
+### Reference models are verified, not quoted
+
+Each provider declares one free-tier default in its own module, so no model name
+appears anywhere else and `LLM_MODEL` overrides any of them. Every default was
+chosen by calling it, which mattered more than expected:
+
+| Provider | Default | Why this one |
+|---|---|---|
+| `ollama` | `llama3.2:3b` | local, keyless, free |
+| `gemini` | `gemini-flash-latest` | an **alias**, so it cannot rot — `gemini-2.5-flash` already returns "no longer available to new users" for keys issued today, while still being listed by the models endpoint |
+| `openrouter` | `nvidia/nemotron-3-ultra-550b-a55b:free` | verified free by reading `/models` pricing, not by trusting the `:free` suffix |
+| `groq` | `openai/gpt-oss-120b` | **not** `llama-3.3-70b-versatile`: that answers completions fine but rejects `json_schema`, which would break every agentic path while simple QA looked healthy |
+
+### What this bought immediately
+
+Day 17 recorded a blocking failure: on `llama3.2:3b` a literature review came
+back with **zero citations** and no common findings, and Day 18's comparison
+would have hit the same wall. Re-running it unchanged against
+`nvidia/nemotron-3-ultra-550b-a55b:free` produced **5 resolved citations** and
+two substantive common findings.
+
+Same corpus, same prompt, same code — one environment variable. That is this
+ADR's claim demonstrated rather than asserted, and it settles the Day-17
+question: the tension was the model's instruction-following, not the design.
