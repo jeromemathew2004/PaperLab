@@ -64,6 +64,7 @@ __all__ = [
     "AppSettings",
     "build_embedder",
     "build_engine",
+    "build_heavy_provider",
     "build_ingestion_service",
     "build_pipeline",
     "build_provider",
@@ -142,6 +143,19 @@ class AppSettings(BaseSettings):
         "next; a retired or paid-only model fails outright and never falls through. Ending "
         "the chain at 'ollama' means exhausting every hosted quota degrades to a slower "
         "local answer rather than to none.",
+    )
+    llm_heavy_provider: str | None = Field(
+        default=None,
+        description="Optional second provider for the few calls a small local model is "
+        "measurably not good enough for: intent routing, planning, synthesis, critique. "
+        "Unset means one provider serves everything, which is the previous behaviour. Set "
+        "it and 'llm_provider' becomes the light tier, keeping the high-volume retrieval "
+        "grading local. See build_heavy_provider for the measurements behind the split.",
+    )
+    llm_heavy_model: str | None = Field(
+        default=None,
+        description="Model id for the heavy provider. Unset uses that provider's own "
+        "free-tier default, exactly as 'llm_model' does for the light tier.",
     )
 
     pipeline: str = Field(
@@ -255,6 +269,60 @@ def build_provider(settings: AppSettings) -> LLMProvider:
     # ends up requesting a model the next service has never heard of.
     chain = [primary] + [build_one_provider(name, settings) for name in settings.llm_fallbacks]
     return FallbackProvider(chain)
+
+
+def build_heavy_provider(settings: AppSettings) -> LLMProvider:
+    """The provider for calls a small local model is measurably not good enough for.
+
+    Falls back to :func:`build_provider` when no heavy tier is configured, so a
+    single-provider deployment is unchanged and the split is opt-in.
+
+    **Where the line is, and why it is there.** Measured on this corpus against
+    ``llama3.2:3b`` -- the largest model that fits a 4GB GPU -- rather than
+    assumed from parameter counts:
+
+    ==================  ==============  ==============  =================
+    Role                Local           Cloud           Calls per query
+    ==================  ==============  ==============  =================
+    Retrieval grading   3/3 labelled    3/3 labelled    up to 9
+    Intent routing      6/8 labelled    8/8 labelled    1
+    Cited synthesis     1 citation      5 citations     1
+    ==================  ==============  ==============  =================
+
+    Grading is where the calls are -- one per task per attempt, so most of an
+    agentic run -- and local matches the cloud answer exactly, so it stays local.
+    Routing and synthesis are one call each and local is visibly worse at both:
+    it confuses ``comparison`` with ``qa``, and its "cited" answer was 164
+    characters carrying a single citation where the cloud model produced five.
+    Spending four cloud calls to keep the other nine local is the trade this
+    encodes.
+    """
+    if settings.llm_heavy_provider is None:
+        return build_provider(settings)
+    heavy = build_one_provider(
+        settings.llm_heavy_provider, settings, model=settings.llm_heavy_model
+    )
+    if not settings.llm_fallbacks:
+        return heavy
+    return FallbackProvider(
+        [heavy] + [build_one_provider(name, settings) for name in settings.llm_fallbacks]
+    )
+
+
+def _provider_tiers(settings: AppSettings) -> tuple[LLMProvider, LLMProvider]:
+    """The ``(light, heavy)`` pair an assembled pipeline runs on.
+
+    Returns **one shared instance as both** when no heavy tier is configured,
+    rather than two equivalent ones. A provider is not free to duplicate: each
+    holds its own lazily-built chat model, and :class:`OllamaProvider` probes the
+    daemon once per instance for ``supports_tools``, so building a second would
+    add a round trip and a client to the default single-provider path that never
+    asked for a split.
+    """
+    light = build_provider(settings)
+    if settings.llm_heavy_provider is None:
+        return light, light
+    return light, build_heavy_provider(settings)
 
 
 def configured_providers() -> dict[str, bool]:
@@ -397,10 +465,15 @@ def build_engine(settings: AppSettings) -> RAGEngine:
 
 
 def _build_linear(settings: AppSettings) -> PipelineStrategy:
-    """Retrieve → rerank → generate → cite, in one pass."""
+    """Retrieve → rerank → generate → cite, in one pass.
+
+    The single model call here *is* the cited answer, which is the one thing a
+    3B model was measured to do poorly (see :func:`build_heavy_provider`), so it
+    takes the heavy tier.
+    """
     return LinearPipeline(
         build_retriever(settings),
-        build_provider(settings),
+        build_heavy_provider(settings),
         reranker=build_reranker(settings),
     )
 
@@ -420,15 +493,15 @@ def build_review_crew(
     bibliographic records, which is what lets the synthesis attribute a claim to
     a named paper rather than to a checksum.
     """
-    provider = build_provider(settings)
+    light, heavy = _provider_tiers(settings)
     retriever = build_retriever(settings)
     crew_options = {} if max_papers is None else {"max_papers": max_papers}
     return LiteratureReviewCrew(
-        RetrievalAgent(retriever, provider, reranker=build_reranker(settings)),
-        provider,
+        RetrievalAgent(retriever, light, reranker=build_reranker(settings)),
+        heavy,
         retriever,
         unit_of_work(),
-        critique=CritiqueAgent(provider) if settings.critique else None,
+        critique=CritiqueAgent(heavy) if settings.critique else None,
         **crew_options,  # type: ignore[arg-type]
     )
 
@@ -436,23 +509,23 @@ def build_review_crew(
 def _build_agentic(settings: AppSettings) -> PipelineStrategy:
     """Supervisor-free research run: plan → fan out → merge → synthesize → critique.
 
-    Every agent shares one provider. Pointing the planner or the grader at a
-    larger model is a real deployment option (ADR-0009 exists so it is a config
-    edit), but it needs a second set of provider settings, so it lands with the
-    YAML pipeline configuration in Phase 4 rather than as an environment
-    variable nobody would find.
+    The two tiers meet here. The retrieval agent grades and rewrites once per
+    task per attempt, so it makes most of the calls in a run and takes the light
+    tier; planning, synthesis and critique are one call each and take the heavy
+    one. With both tiers configured this is the difference between roughly
+    thirteen cloud calls per question and four.
     """
-    provider = build_provider(settings)
+    light, heavy = _provider_tiers(settings)
     return AgenticPipeline(
         ResearchOrchestrator(
             RetrievalAgent(
                 build_retriever(settings),
-                provider,
+                light,
                 reranker=build_reranker(settings),
             ),
-            SynthesisAgent(provider),
-            provider,
-            critique=CritiqueAgent(provider) if settings.critique else None,
+            SynthesisAgent(heavy),
+            heavy,
+            critique=CritiqueAgent(heavy) if settings.critique else None,
         )
     )
 

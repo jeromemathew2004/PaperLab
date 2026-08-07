@@ -24,7 +24,7 @@ from api.services.query import answer_events
 from core.agents.supervisor import Supervisor
 from core.engine import RAGEngine
 from core.generation.answer import Answer
-from core.services import AppSettings, build_provider
+from core.services import AppSettings, build_heavy_provider
 
 __all__ = ["router"]
 
@@ -100,5 +100,10 @@ def _run(engine: RAGEngine, request: QueryRequest, intent: str | None) -> Answer
 
 
 def _classify(question: str, app_settings: AppSettings) -> str:
-    """Ask the supervisor which capability this request wants."""
-    return Supervisor(build_provider(app_settings)).route(question).intent.value
+    """Ask the supervisor which capability this request wants.
+
+    On the heavy tier: this is one call whose answer selects the pipeline, and a
+    3B model confused ``comparison`` with ``qa`` on a quarter of a labelled set,
+    which sends the whole request down the wrong path.
+    """
+    return Supervisor(build_heavy_provider(app_settings)).route(question).intent.value

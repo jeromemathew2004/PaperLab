@@ -104,7 +104,7 @@ def config(app_settings: AppSettingsDep, api_settings: ApiSettingsDep) -> Config
         llm_model=app_settings.llm_model,
         pipeline=app_settings.pipeline,
         available={
-            category: available(category)  # type: ignore[arg-type]
+            category: available(category)
             for category in ("chunking", "embeddings", "retrieval", "reranking", "llm", "pipeline")
         },
         llm_providers=configured_providers(),

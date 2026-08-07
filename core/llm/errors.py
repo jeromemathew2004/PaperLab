@@ -56,7 +56,20 @@ class LLMModelUnavailableError(LLMUnavailableError):
     """
 
 
-_RATE_LIMIT_STATUSES = frozenset({429})
+_RATE_LIMIT_STATUSES = frozenset({413, 429})
+"""429 too many requests, and 413 payload too large.
+
+413 is here because a free tier's *token*-per-minute ceiling arrives as a
+rejected payload rather than as a rate limit: Groq answers a prompt above its
+8000 TPM allowance with ``413 Request too large ... tokens per minute (TPM):
+Limit 8000``. That is a quota refusal by any other name, and treating it as
+unrecognised meant a fallback chain gave up on precisely the condition it exists
+to survive. Reading it as retryable is also right for the other 413 -- a prompt
+past this model's context window -- since the next backend in the chain may have
+a larger one. Neither reading can reach a paid model: a chain is an explicit list
+of providers the operator configured.
+"""
+
 _UNAVAILABLE_STATUSES = frozenset({402, 403, 404})
 """402 payment required, 403 forbidden, 404 no such model.
 

@@ -65,7 +65,7 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
     """
 
     def __init__(self, app: Callable[..., Awaitable[None]], *, api_key: str | None) -> None:
-        super().__init__(app)  # type: ignore[arg-type]
+        super().__init__(app)
         self._api_key = api_key
 
     async def dispatch(

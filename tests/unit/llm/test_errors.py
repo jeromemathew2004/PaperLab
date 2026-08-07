@@ -42,13 +42,35 @@ class TestRateLimits:
             Exception("429 Too Many Requests"),
             Exception("You exceeded your current quota, please check your plan"),
             Exception("ResourceExhausted: quota exceeded"),
+            FakeHttpError(
+                413,
+                "Request too large for model `openai/gpt-oss-120b` on tokens per "
+                "minute (TPM): Limit 8000, Requested 19962",
+            ),
         ],
-        ids=["status-429", "rate-limit", "too-many", "gemini-quota", "google-exhausted"],
+        ids=[
+            "status-429",
+            "rate-limit",
+            "too-many",
+            "gemini-quota",
+            "google-exhausted",
+            "groq-tpm-413",
+        ],
     )
     def test_are_retryable(self, error: Exception) -> None:
         classified = classify(error)
 
         assert isinstance(classified, LLMRateLimitError)
+        assert is_retryable(classified)
+
+    def test_a_token_per_minute_ceiling_does_not_end_the_chain(self) -> None:
+        """Observed live: Groq reports its free tier's 8000 TPM ceiling as 413,
+        not 429, and the chain gave up on the exact condition it exists to
+        survive -- a real fallback from Groq to Gemini failed outright rather
+        than escalating.
+        """
+        classified = classify(FakeHttpError(413, "Request too large ... TPM: Limit 8000"))
+
         assert is_retryable(classified)
 
     def test_the_message_names_the_backend_and_model(self) -> None:

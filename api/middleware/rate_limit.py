@@ -63,7 +63,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         limit: int,
         limited_prefixes: Iterable[str] = DEFAULT_LIMITED_PREFIXES,
     ) -> None:
-        super().__init__(app)  # type: ignore[arg-type]
+        super().__init__(app)
         if limit < 1:
             raise ValueError(f"Rate limit must be at least 1 request per minute; got {limit}.")
         self._limit = limit

@@ -163,6 +163,12 @@ Next.js / TypeScript / Tailwind
   pipeline is kept as a co-equal selectable strategy specifically so the evaluation
   harness can prove whether the agents help.
   → [ADR-0010](docs/adr/0010-multi-agent-architecture.md)
+- **Local-first, escalating only where measured.** A pipeline can run on two
+  providers: a small local model grades retrieved passages and rewrites queries —
+  most of the calls an agentic question makes, and measurably as good as a cloud
+  model at it — while routing, planning, synthesis and critique escalate. Three
+  cloud calls per question instead of seven.
+  → [ADR-0011](docs/adr/0011-local-first-tiered-inference.md)
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
   chunk content treated as untrusted data in prompts — never as instructions.
@@ -240,6 +246,8 @@ default. The ones you are most likely to change:
 | `RETRIEVER` | `dense` | `dense`, `bm25` or `hybrid`. Hybrid needs PostgreSQL. |
 | `LLM_PROVIDER` | `ollama` | `ollama`, `gemini`, `openrouter`, `groq`, or `openai_compatible`. |
 | `LLM_MODEL` | provider default | Unset uses that provider's verified free-tier model. |
+| `LLM_HEAVY_PROVIDER` | unset | Optional second provider for routing, planning, synthesis and critique. Unset means one provider serves everything; set it and `LLM_PROVIDER` becomes the light tier that keeps retrieval grading local. |
+| `LLM_HEAVY_MODEL` | provider default | Model for the heavy tier. |
 | `PIPELINE` | `linear` | `linear` or `agentic` — the two selectable strategies. |
 
 Both directories are created on first run. Ingestion needs PostgreSQL and Ollama;
