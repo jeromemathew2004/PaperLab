@@ -40,14 +40,14 @@ from pydantic import BaseModel, Field
 
 from core.agents.critique import Critique, CritiqueAgent
 from core.agents.orchestrator import Budget, merge_passages
+from core.agents.papers import PaperContribution, as_finding, render_papers, research_papers
 from core.agents.retrieval import RetrievalAgent
-from core.agents.state import Finding
 from core.agents.tools import PaperSummary, search_papers
 from core.db.unit_of_work import UnitOfWorkFactory
 from core.generation.answer import Citation
 from core.generation.citations import extract_citations, render_context
 from core.generation.prompts import Prompt, load_prompt
-from core.llm.base import LLMProvider, LLMUnavailableError
+from core.llm.base import LLMProvider
 from core.retrieval.base import Retriever
 from core.retrieval.vector_store.base import SearchResult
 from core.trace import TraceEvent
@@ -131,22 +131,6 @@ class ReviewSynthesis(BaseModel):
             "data, evaluation, scale. Cite each comparison."
         ),
     )
-
-
-@dataclass(frozen=True, slots=True)
-class PaperContribution:
-    """What one paper contributed to the review."""
-
-    paper: PaperSummary
-    passages: tuple[SearchResult, ...]
-    sufficient: bool
-    """Whether the retrieval agent judged this paper's passages adequate for the
-    topic. ``False`` is informative rather than fatal: a paper that turned out to
-    have little to say on the topic still belongs in the record of what was
-    searched."""
-
-    error: str | None = None
-    """Why this paper contributed nothing, when its branch failed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,9 +316,17 @@ class LiteratureReviewCrew:
                 metadata={"papers": "0", "model_call": "false"},
             )
 
-        contributions = self._research(topic, papers, deadline, trace)
+        contributions = research_papers(
+            self._retrieval,
+            topic,
+            papers,
+            deadline=deadline,
+            passages_per_paper=self._passages_per_paper,
+            agent_name=AGENT_NAME,
+            trace=trace,
+        )
         merged = merge_passages(
-            [_as_finding(contribution) for contribution in contributions],
+            [as_finding(contribution) for contribution in contributions],
             self._max_papers * self._passages_per_paper,
         )
         return self._synthesize(topic, contributions, merged, deadline, trace)
@@ -366,42 +358,6 @@ class LiteratureReviewCrew:
         )
         return papers
 
-    def _research(
-        self,
-        topic: str,
-        papers: Sequence[PaperSummary],
-        deadline: float,
-        trace: list[TraceEvent],
-    ) -> tuple[PaperContribution, ...]:
-        """Run one retrieval agent per paper, restricted to that paper."""
-        contributions: list[PaperContribution] = []
-        for paper in papers:
-            if time.monotonic() > deadline:
-                contributions.append(
-                    _failed(paper, "The run's time budget was spent before this paper.")
-                )
-                trace.append(_failure_event(paper, "budget"))
-                continue
-            try:
-                finding = self._retrieval.run(topic, document_checksums=[paper.checksum])
-            except LLMUnavailableError:
-                # Synthesis needs the same provider; a run that swallowed this
-                # would review the literature from nothing.
-                raise
-            except Exception as error:  # noqa: BLE001 - one paper must not lose the rest
-                contributions.append(_failed(paper, f"{type(error).__name__}: {error}"))
-                trace.append(_failure_event(paper, type(error).__name__))
-                continue
-            contributions.append(
-                PaperContribution(
-                    paper=paper,
-                    passages=finding.passages[: self._passages_per_paper],
-                    sufficient=finding.sufficient,
-                )
-            )
-            trace.extend(finding.trace)
-        return tuple(contributions)
-
     def _synthesize(
         self,
         topic: str,
@@ -430,7 +386,7 @@ class LiteratureReviewCrew:
             )
 
         rendered = self._prompt.render(
-            papers=_render_papers(contributions),
+            papers=render_papers(contributions),
             context=render_context(ordered),
             topic=topic,
         )
@@ -511,45 +467,4 @@ def _all_text(synthesis: ReviewSynthesis) -> str:
             *synthesis.contradictions,
             synthesis.methodology_comparison,
         ]
-    )
-
-
-def _render_papers(contributions: Sequence[PaperContribution]) -> str:
-    """Label the papers so the model can attribute a claim to the right one."""
-    lines = []
-    for position, contribution in enumerate(contributions, start=1):
-        paper = contribution.paper
-        authors = ", ".join(paper.authors[:3]) or "unknown authors"
-        year = paper.year or "n.d."
-        lines.append(f"{position}. {paper.title or '(untitled)'} — {authors}, {year}")
-    return "\n".join(lines)
-
-
-def _as_finding(contribution: PaperContribution) -> Finding:
-    """Adapt a contribution for :func:`~core.agents.orchestrator.merge_passages`.
-
-    Reusing that function is what keeps one definition of "interleave several
-    sources fairly" in the codebase -- here it means every *paper* is
-    represented in the prompt rather than every sub-question, which is the same
-    fairness property applied to a different axis.
-    """
-    return Finding(
-        task=contribution.paper.checksum,
-        queries=(),
-        passages=contribution.passages,
-        sufficient=contribution.sufficient,
-        error=contribution.error,
-    )
-
-
-def _failed(paper: PaperSummary, reason: str) -> PaperContribution:
-    """The contribution of a paper whose branch produced nothing."""
-    return PaperContribution(paper=paper, passages=(), sufficient=False, error=reason)
-
-
-def _failure_event(paper: PaperSummary, reason: str) -> TraceEvent:
-    return TraceEvent(
-        agent=AGENT_NAME,
-        step="paper_failed",
-        detail={"paper": paper.title or paper.checksum[:12], "error": reason},
     )

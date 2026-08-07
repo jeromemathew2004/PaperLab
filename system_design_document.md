@@ -735,7 +735,7 @@ POST   /v1/papers/{id}/reindex  -> 202 Accepted, returns job id (re-embeds under
 ```
 POST /v1/query              -> supports streaming (SSE) for the common case
 
-POST /v1/compare
+POST /v1/compare            -> 202 Accepted, returns job id (long-running)
 
 POST /v1/literature-review  -> 202 Accepted, returns job id (long-running)
 ```

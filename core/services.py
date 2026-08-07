@@ -31,6 +31,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.agents.compare import PaperComparisonCrew
 from core.agents.critique import CritiqueAgent
 from core.agents.orchestrator import ResearchOrchestrator
 from core.agents.pipeline import AgenticPipeline
@@ -62,6 +63,7 @@ from core.retrieval.vector_store.chroma import ChromaVectorStore
 
 __all__ = [
     "AppSettings",
+    "build_comparison_crew",
     "build_embedder",
     "build_engine",
     "build_heavy_provider",
@@ -503,6 +505,25 @@ def build_review_crew(
         unit_of_work(),
         critique=CritiqueAgent(heavy) if settings.critique else None,
         **crew_options,  # type: ignore[arg-type]
+    )
+
+
+def build_comparison_crew(settings: AppSettings) -> PaperComparisonCrew:
+    """Assemble the paper comparison crew.
+
+    Same tiering as the review crew: the per-paper retrieval runs on the light
+    tier, the synthesis and critique on the heavy one.
+
+    Needs PostgreSQL, and more strictly than a review does -- a comparison
+    resolves the caller's paper ids to bibliographic records and refuses to run
+    if any of them is unknown.
+    """
+    light, heavy = _provider_tiers(settings)
+    return PaperComparisonCrew(
+        RetrievalAgent(build_retriever(settings), light, reranker=build_reranker(settings)),
+        heavy,
+        unit_of_work(),
+        critique=CritiqueAgent(heavy) if settings.critique else None,
     )
 
 

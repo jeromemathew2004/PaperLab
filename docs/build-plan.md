@@ -637,7 +637,67 @@ are `gemini-flash-latest` (an alias, so it cannot rot),
 **five**, and no common findings became two substantive ones. Same corpus, same
 prompt, same code, one environment variable. Day 18 is unblocked.
 
-**Next up:** Day 18 — paper comparison + `POST /v1/compare`.
+**Local-first tiered inference (ADR-0011), unscheduled but done.** A pipeline
+can run on two providers chosen by role: a small local model grades retrieved
+passages and rewrites queries, while routing, planning, synthesis and critique
+escalate. The split is measured, not assumed — against `llama3.2:3b` (the
+largest model that fits a 4GB RTX 3050), grading scored 3/3 on labelled cases,
+matching cloud and faster; routing scored 6/8; cited synthesis produced one
+citation against cloud's five. Grading is up to nine of the ~13 calls a question
+makes, so it is where the spend is. A live agentic question made **3 cloud calls
+and 4 local ones** where all 7 were cloud.
+
+Free-tier reality that drove it, all measured rather than read: Groq allows
+**8000 tokens per minute** on `openai/gpt-oss-120b`, which is about six
+questions a minute on this corpus and refuses a 20K-token prompt with `413`.
+Only the `gpt-oss` family accepts `json_schema` at all — `llama-3.3-70b-versatile`,
+`llama-3.1-8b-instant`, `qwen/qwen3.6-27b` and both `compound` models 400 on it.
+On Gemini, `gemini-2.5-flash` and `-lite` are 404 for new keys, while
+`gemini-flash-latest`, `gemini-flash-lite-latest` and the 3.x flash line all work
+and handled the 20K prompt Groq refused. On OpenRouter, 17 models are zero-priced;
+`nvidia/nemotron-3-super-120b-a12b:free` matches the current default's citation
+quality at **2.6s against 27.5s** on enum routing, and `openrouter/free`
+auto-routes so its model identity is unstable — unusable for an evaluation config
+hash.
+
+**A 413 is now retryable.** Groq reports its per-minute token ceiling as 413, not
+429, so a fallback chain gave up on exactly the condition it exists to survive;
+verified live, a real Groq → Gemini chain failed outright on a long prompt.
+
+**Day 18 done — paper comparison.** `core/agents/compare.py` researches each
+*caller-named* paper and writes an overview plus methods, results, conclusions,
+agreements and disagreements, all with citations resolving to specific passages.
+`POST /v1/compare` returns 202 and a job id; migration `0004_job_type_comparison`
+adds the enum value.
+
+- **Selection is the caller's, and that changes what "missing" means.** A review
+  discovers papers and legitimately finds fewer than allowed; a comparison is
+  handed them, so an unresolvable id is an **error**, not a smaller comparison.
+  Resolution happens before any retrieval, so a bad request costs nothing.
+- **The per-paper fan-out is now shared.** `core/agents/papers.py` holds the loop,
+  the budget check, the partial-failure rule and the trace shape; review and
+  comparison call it rather than owning a copy each.
+- **`POST /v1/compare` is job-based**, which `system_design_document.md` §7 did
+  not say. §7 has been updated rather than left to disagree with the service: the
+  operation is architecturally identical to a review and measured at 45s.
+- **Verified live**: BERT against the Transformer paper, 45.5s, six resolvable
+  citations, real per-axis content (SQuAD scores quoted correctly against the
+  Transformer's BLEU figures), no partial failures.
+
+⚠️ **The metadata bug is now visible in output.** The comparison calls the
+Transformer paper "the untitled 2014 paper" — the title heuristic is displaced by
+a publisher banner and `_year` (`core/parser/metadata.py:190`) takes the *first*
+year on page 1. Previously an untidy record; now it degrades a user-facing
+document, because the papers block is what the model attributes claims by.
+
+**On the Day-17 `supported=False` critique:** not reproducible. A second run of
+the comparison returned `supported=True` with zero unsupported claims and no
+invented markers, so the critic is responding to what the synthesis wrote rather
+than being systematically wrong. Worth noting that two runs at temperature 0
+produced different text — a hosted MoE model is not bit-deterministic, which is
+exactly why `PRD.md` §12 requires mean ± std over ≥3 runs.
+
+**Next up:** Day 19 — curate the benchmark corpus.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -912,7 +972,9 @@ component ships one or two implementations behind a clean interface.
   One day rather than two, as planned: the specialists were reused unchanged.
   **Quality caveat recorded in "Current position"** — the machinery is verified,
   the 3B model's structured-output citations are not.
-- **Day 18** Paper comparison pipeline + `POST /v1/compare`.
+- **Day 18** ✅ Paper comparison pipeline + `POST /v1/compare` (job-based).
+  The per-paper fan-out moved to `core/agents/papers.py` and is now shared with
+  the review rather than copied. **Verified live** — see "Current position".
 - **Day 19** Curate the benchmark corpus; LLM-assisted query and relevance-label
   generation; manually validate ~20%; version under `datasets/`/`benchmarks/`.
 - **Days 20-21** Evaluation metrics — Recall@K/Precision@K/MRR/nDCG against the

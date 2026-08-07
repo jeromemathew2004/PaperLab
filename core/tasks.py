@@ -26,15 +26,23 @@ from pathlib import Path
 from core.db import models
 from core.db.session import build_engine, build_session_factory
 from core.jobs import JobResult, JobService, build_queue
-from core.services import AppSettings, build_ingestion_service, build_review_crew
+from core.services import (
+    AppSettings,
+    build_comparison_crew,
+    build_ingestion_service,
+    build_review_crew,
+)
 
 __all__ = [
+    "COMPARE_TASK",
     "INGEST_TASK",
     "REVIEW_TASK",
     "build_job_service",
+    "compare_detail",
     "ingest_paper",
     "review_detail",
     "run_literature_review",
+    "run_paper_comparison",
 ]
 
 INGEST_TASK = "core.tasks.ingest_paper"
@@ -44,6 +52,9 @@ typo would otherwise surface only when a worker failed to import it."""
 
 REVIEW_TASK = "core.tasks.run_literature_review"
 """Dotted path for the literature review, for the same reason."""
+
+COMPARE_TASK = "core.tasks.run_paper_comparison"
+"""Dotted path for the paper comparison, likewise."""
 
 
 def build_job_service(settings: AppSettings | None = None) -> JobService:
@@ -141,4 +152,51 @@ def review_detail(topic: str, max_papers: int | None) -> dict[str, str]:
     detail = {"kind": models.JobType.LITERATURE_REVIEW.value, "topic": topic}
     if max_papers is not None:
         detail["max_papers"] = str(max_papers)
+    return detail
+
+
+def run_paper_comparison(job_id: str, paper_ids: list[str], focus: str | None = None) -> str:
+    """Compare the named papers, reporting on the job.
+
+    Args:
+        job_id: The job row to update, as a string -- RQ serializes arguments.
+        paper_ids: The papers to compare, as strings for the same reason.
+        focus: What to compare them on. ``None`` uses the crew's default.
+
+    Returns:
+        The focus actually used, so the RQ job has a readable return value. The
+        comparison itself is stored on the job row as a
+        :class:`~core.jobs.JobResult`, because Redis expires finished jobs and a
+        client polling later must still be able to read what was produced.
+
+    Raises:
+        Exception: Whatever the crew raised, after recording it. Re-raised so RQ
+            moves the job to its own failed registry.
+    """
+    identifier = uuid.UUID(job_id)
+    jobs = build_job_service()
+    jobs.mark_running(identifier)
+    try:
+        comparison = build_comparison_crew(AppSettings()).run(
+            [uuid.UUID(paper_id) for paper_id in paper_ids], focus=focus
+        )
+    except Exception as error:
+        jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
+        raise
+    jobs.mark_succeeded(
+        identifier,
+        result=JobResult(
+            type=models.JobType.COMPARISON.value,
+            payload=comparison.to_payload(),
+            metadata=comparison.metadata,
+        ),
+    )
+    return comparison.focus
+
+
+def compare_detail(paper_ids: list[str], focus: str | None) -> dict[str, str]:
+    """The ``detail`` a comparison job carries, so a caller polling knows what it is."""
+    detail = {"kind": models.JobType.COMPARISON.value, "papers": ", ".join(paper_ids)}
+    if focus is not None:
+        detail["focus"] = focus
     return detail

@@ -72,7 +72,7 @@ The check mark is the honest one — see the [roadmap](#roadmap) for what is not
 | **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ✅ |
 | **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming | ✅ |
 | **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ✅ |
-| **Paper comparison** | Structured side-by-side analysis, citation-backed | ⬜ |
+| **Paper comparison** | Structured side-by-side analysis, citation-backed | ✅ |
 | **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
 | **Experimentation** | Config-defined runs with stored metrics, comparable across runs | ⬜ |
 
@@ -269,7 +269,9 @@ surfaced to a user.
 - [x] **Literature synthesis** — multi-paper reviews as a background job
 - [x] **Provider-agnostic inference** — Ollama, Gemini, OpenRouter, Groq, or any
       OpenAI-compatible endpoint, with a fallback chain across free tiers
-- [ ] Paper comparison
+- [x] **Local-first tiered inference** — the small local model does the
+      high-volume grading, the cloud does the four calls it is worse at
+- [x] **Paper comparison** — caller-named papers compared side by side as a job
 - [ ] Benchmark corpus, evaluation harness, and experiment tracking
 - [ ] Web frontend
 - [ ] One-command Docker Compose deployment

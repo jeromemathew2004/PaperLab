@@ -141,6 +141,14 @@ class TestReviewCrewWiring:
         assert crew._provider.name == "groq"
 
 
+class TestComparisonCrewWiring:
+    def test_retrieval_stays_local_while_synthesis_escalates(self, tmp_path: Path) -> None:
+        crew = services.build_comparison_crew(settings(tmp_path, llm_heavy_provider="groq"))
+
+        assert crew._retrieval._provider.name == "ollama"
+        assert crew._provider.name == "groq"
+
+
 class TestFallbacksApplyToBothTiers:
     def test_the_heavy_tier_is_also_wrapped(self, tmp_path: Path) -> None:
         """A heavy tier without a chain would be the one call that dies on a

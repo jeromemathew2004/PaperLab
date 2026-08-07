@@ -230,6 +230,7 @@ class JobType(StrEnum):
     REINDEX = "reindex"
     EXPERIMENT = "experiment"
     LITERATURE_REVIEW = "literature_review"
+    COMPARISON = "comparison"
     EVALUATE = "evaluate"
 
 
