@@ -805,9 +805,20 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 899 tests passing locally (plus all 27 `postgres`-marked tests green
-against a live PostgreSQL 18), 135 files
-type-checked, no lint findings.
+commit: 1064 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 189 files type-checked, no lint findings.
+
+Two more checks worth a minute, neither part of the gate:
+
+```bash
+uv run rag benchmark metadata      # extraction accuracy per field, offline
+uv run rag benchmark inspect       # the labelled retrieval set and its coverage
+```
+
+The first needs nothing but the checkout and exits non-zero on any imperfect
+case. The second reads `benchmarks/retrieval/v1.json` and prints how much of it
+a human has validated; add `--text` (needs PostgreSQL) to read the passages
+behind the grades.
 
 Contributors who would rather not adopt `uv` can install from the committed
 `requirements.txt` / `requirements-dev.txt` instead. **Both are generated from
