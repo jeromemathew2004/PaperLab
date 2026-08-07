@@ -38,6 +38,10 @@ FLOORS = {
     "year": 1.0,
 }
 
+MIN_CASES = 9
+"""The corpus this gate was measured over. Ratchets up with the dataset, for the
+reason in ``test_the_corpus_does_not_shrink``."""
+
 
 @pytest.fixture(scope="module")
 def cases() -> tuple[MetadataCase, ...]:
@@ -70,6 +74,12 @@ class TestTheDatasetItself:
         """Ids key the failure list in a report; duplicates make it ambiguous."""
         ids = [case.id for case in cases]
         assert len(ids) == len(set(ids))
+
+    def test_the_corpus_does_not_shrink(self, cases: tuple[MetadataCase, ...]) -> None:
+        """Floors ratcheting up guards one way of quietly weakening the gate.
+        Deleting the paper that fails is the other, and a hundred-percent score
+        over a corpus that lost its hard cases measures nothing."""
+        assert len(cases) >= MIN_CASES
 
     def test_the_dataset_is_versioned(self) -> None:
         """Changed ground truth invalidates every score recorded against it."""

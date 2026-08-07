@@ -47,6 +47,7 @@ _ABSTRACT_BLOCK = re.compile(
 
 # Splits "A. Vaswani, N. Shazeer and L. Jones" into names.
 _AUTHOR_SPLIT = re.compile(r"\s*(?:;|,|\band\b|&)\s*", re.IGNORECASE)
+_AND_LINE = re.compile(r"^and\b", re.IGNORECASE)
 # A line that looks like affiliations/emails rather than a title continuation.
 _NON_TITLE_LINE = re.compile(
     r"@|\b(?:university|institute|laborator|department|inc\.|corp\.|llc|google|microsoft|arxiv|"
@@ -81,20 +82,50 @@ _PREAMBLE_LINE = re.compile(
 )
 _PAGE_NUMBER_LINE = re.compile(r"^\d{1,5}$")
 _FOOTNOTE_MARKER = re.compile(r"[*∗†‡§¶]|\d+$")
+_MARKER_CHARS = re.compile(r"[*∗†‡§¶]")
+"""The marker characters alone, for *splitting* a line on them.
+
+``_FOOTNOTE_MARKER`` also matches trailing digits, which is right for cleaning a
+name and wrong for splitting a row of them."""
+
+_INITIAL = re.compile(r"^[A-Z]\.?$")
+_STRAY_PERIOD = re.compile(r"\s+\.")
+"""``Quoc V . Le`` — the space a text layer inserts before an initial's period."""
+
+_MIN_NAME_ROW_TOKENS = 4
+"""Below this a space-separated line is not confidently an author row: two names
+is four tokens, and three tokens is as likely to be a title's last line."""
 
 # Lines that state where the work was published, as opposed to merely containing
 # a year. Ordered preference over an arXiv stamp: see _year.
+_ACRONYM_VENUE = re.compile(r"^[A-Za-z]{2,12}\s*[’'`]\d{2}\b")
+"""``SOSP’07, October 14–17, 2007, Stevenson, Washington, USA.`` — the footer
+ACM and USENIX print, which names the venue outright while matching none of the
+prose markers below."""
+
 _VENUE_LINE = re.compile(
     r"\b(?:proceedings of|conference on|workshop on|symposium|journal of|"
     r"transactions on|copyright|association for|in press|to appear in|"
-    r"accepted (?:at|to)|published in)\b|©|c⃝",
-    re.IGNORECASE,
+    r"accepted (?:at|to)|published in)\b|©|c⃝|"
+    r"^[A-Za-z]{2,12}\s*[’'`]\d{2}\b",
+    re.IGNORECASE | re.MULTILINE,
 )
 _ARXIV_LINE = re.compile(r"\barxiv:", re.IGNORECASE)
+_ARXIV_ID = re.compile(r"\barxiv:\s*\d{4}\.\d{4,5}(?:v\d+)?", re.IGNORECASE)
+"""The identifier itself, removed before a date is read off the stamp. Its first
+four digits are the submission's year and month — ``2004.04906`` is April 2020 —
+and read as a year they are fifteen years wrong."""
 _PAGE_RANGE = re.compile(r"^(?:pages|pp\.?)\b", re.IGNORECASE)
 _BODY_START = re.compile(r"^(?:abstract|introduction|\d+[.)]?\s+introduction)\b", re.IGNORECASE)
 
 _MIN_VENUE_CHARS = 6
+_MAX_VENUE_CHARS = 200
+"""Above this, an info-dictionary field claiming to be a venue is an abstract
+that happens to contain the word "conference"."""
+
+_PUBLICATION_KEYS = ("published", "date", "created")
+"""Info-dictionary keys that claim to state *publication*, unlike
+``/CreationDate`` and ``/ModDate``, which date the file."""
 _AUTHOR_SCAN_WINDOW = 40
 """Lines of page one searched for an author block.
 
@@ -174,6 +205,7 @@ def _title_from_text(pages: Sequence[Page]) -> str | None:
         elif (
             _NON_TITLE_LINE.search(line)
             or _looks_like_authors(line)
+            or _looks_like_name_row(line)
             or _looks_like_single_author(line)
         ):
             break
@@ -221,42 +253,156 @@ def _looks_like_single_author(line: str) -> bool:
 
 
 def _looks_like_authors(line: str) -> bool:
-    """Heuristic: a short line of capitalized name-shaped tokens."""
+    """Heuristic: a short line of capitalized name-shaped tokens.
+
+    Markers are removed before the tokens are judged. Leaving them in made
+    ``Sewon Min†`` not a name, so a line of four authors counted one and was read
+    as title text — the first of the two lines an eight-author block occupied.
+    """
     if len(line) > 200 or _NON_TITLE_LINE.search(line):
         return False
     candidates = [part.strip() for part in _AUTHOR_SPLIT.split(line) if part.strip()]
     if len(candidates) < 2:
         return False
-    named = 0
-    for candidate in candidates:
-        tokens = candidate.split()
-        if 1 < len(tokens) <= 4 and all(_is_name_token(token) for token in tokens):
-            named += 1
-    return named >= 2
+    return sum(1 for candidate in candidates if _is_name_shaped(candidate)) >= 2
 
 
 def _authors(info: Mapping[str, str], pages: Sequence[Page], title: str | None) -> tuple[str, ...]:
     """The author list, from the info dictionary or the page-one author block.
 
     Three sources in descending order of confidence. The info dictionary when it
-    has one; then a single line carrying several names, which is unambiguous;
-    then a *column* of one name per line, which is not, and is therefore read
-    last and under the extra condition described in
+    has a credible one; then the block of lines under the title, however it is
+    punctuated; then a *column* of one name per line, which is ambiguous and is
+    therefore read last and under the extra condition described in
     :func:`_authors_one_per_line`.
     """
-    raw = info.get("author")
-    if raw:
-        parsed = tuple(part.strip() for part in _AUTHOR_SPLIT.split(raw) if part.strip())
-        if parsed:
-            return parsed
+    from_info = _authors_from_info(info)
+    if from_info:
+        return from_info
     if not pages:
         return ()
-    for line in (line.strip() for line in pages[0].text.splitlines()):
-        if not line or (title and line in title):
+    return _authors_from_block(pages[0], title) or _authors_one_per_line(pages[0], title)
+
+
+def _authors_from_info(info: Mapping[str, str]) -> tuple[str, ...]:
+    """The ``/Author`` field, unless it is the authoring tool's junk.
+
+    ``/Title`` is already screened for the filename a word processor writes into
+    it; ``/Author`` carries the same class of value and was not screened, so one
+    paper's nine authors came out as ``['Rose']`` — the user account that
+    produced the file. A real author list has at least one name of more than one
+    token, and a login name has none.
+    """
+    raw = info.get("author")
+    if not raw:
+        return ()
+    parsed = tuple(_clean_name(part) for part in _AUTHOR_SPLIT.split(raw) if part.strip())
+    if not any(len(name.split()) > 1 for name in parsed):
+        return ()
+    return parsed
+
+
+def _authors_from_block(page: Page, title: str | None) -> tuple[str, ...]:
+    """Read the whole author block, not merely its first line.
+
+    An author list wraps. Returning at the first line that parses gives five of
+    Bigtable's nine authors and four of Mistral's eighteen, which scores as a
+    partial success while being a silently truncated citation.
+
+    Collection therefore continues until something that is plainly not a name
+    arrives: an affiliation, an e-mail, the abstract, or a line that parses to
+    nothing.
+
+    A line holding a *single* name is the hard case, because ``Facebook AI`` is
+    shaped exactly like one. It is accepted only where the list itself says it
+    continues — the line before ended in a comma, or this line opens with
+    ``and`` — which is how a wrapped list is punctuated and how an affiliation
+    printed under it is not.
+    """
+    names: list[str] = []
+    wrapped = False
+    for raw in (line.strip() for line in page.text.splitlines()[:_AUTHOR_SCAN_WINDOW]):
+        if not raw or (title and raw in title):
             continue
-        if _looks_like_authors(line):
-            return tuple(part.strip() for part in _AUTHOR_SPLIT.split(line) if part.strip())
-    return _authors_one_per_line(pages[0], title)
+        if _BODY_START.match(raw) or _NON_TITLE_LINE.search(raw):
+            if names:
+                break
+            continue
+        continues = bool(names) and (wrapped or _AND_LINE.match(raw) is not None)
+        row = _names_on(raw, continues=continues)
+        if row is None:
+            if names:
+                break
+            continue
+        names.extend(name for name in row if name not in names)
+        wrapped = raw.endswith(",")
+    return tuple(names)
+
+
+def _names_on(line: str, *, continues: bool) -> list[str] | None:
+    """The names one line of an author block holds, or ``None`` if it holds none."""
+    if _looks_like_authors(line):
+        return [_clean_name(part) for part in _AUTHOR_SPLIT.split(line) if part.strip()]
+    if _looks_like_name_row(line):
+        return list(_split_name_row(line))
+    if continues:
+        parts = [_clean_name(part) for part in _AUTHOR_SPLIT.split(line) if part.strip()]
+        if len(parts) == 1 and _is_name_shaped(parts[0]):
+            return parts
+    return None
+
+
+def _clean_name(text: str) -> str:
+    """One name with its footnote marker and spacing removed."""
+    return " ".join(_FOOTNOTE_MARKER.sub("", text).split())
+
+
+def _looks_like_name_row(line: str) -> bool:
+    """Whether a line is several names separated only by spaces.
+
+    ``Jason Wei Xuezhi Wang Dale Schuurmans Maarten Bosma`` has nothing to split
+    on, so the comma-based test reads it as more title — and five papers in the
+    corpus lose their entire author list that way, their titles becoming a
+    paragraph. What identifies it is that *every* token is name-shaped, which a
+    title's `of`, `for` or `are` never is.
+    """
+    if "," in line or _NON_TITLE_LINE.search(line):
+        return False
+    tokens = _STRAY_PERIOD.sub(".", _MARKER_CHARS.sub(" ", line)).split()
+    return len(tokens) >= _MIN_NAME_ROW_TOKENS and all(_is_name_token(token) for token in tokens)
+
+
+def _split_name_row(line: str) -> tuple[str, ...]:
+    """Split a space-separated row into individual names.
+
+    Footnote markers are the reliable delimiter where they exist —
+    ``Tom B. Brown∗ Benjamin Mann∗`` — so they are used first, and only the
+    remainder is grouped by length.
+    """
+    names: list[str] = []
+    for segment in _MARKER_CHARS.split(_STRAY_PERIOD.sub(".", line)):
+        names.extend(_group_names(segment.split()))
+    return tuple(names)
+
+
+def _group_names(tokens: Sequence[str]) -> list[str]:
+    """Group loose tokens into names, two at a time.
+
+    Two is the common case and three is the exception a middle initial makes, so
+    a group extends to three exactly when the token after the first is one:
+    ``Daniel M. Ziegler`` rather than ``Daniel M.`` followed by ``Ziegler
+    Jeffrey``, which is what a fixed pairing produces and which is wrong for
+    every name after it.
+    """
+    names: list[str] = []
+    index = 0
+    while index < len(tokens):
+        size = 2 if index + 1 < len(tokens) else 1
+        if index + 2 < len(tokens) and _INITIAL.match(tokens[index + 1]):
+            size = 3
+        names.append(" ".join(tokens[index : index + size]))
+        index += size
+    return names
 
 
 def _authors_one_per_line(page: Page, title: str | None) -> tuple[str, ...]:
@@ -304,7 +450,7 @@ def _followed_by_affiliation(lines: Sequence[str], index: int) -> bool:
     return False
 
 
-def _venue(pages: Sequence[Page]) -> str | None:
+def _venue(info: Mapping[str, str], pages: Sequence[Page]) -> str | None:
     """Where the paper says it was published, from its own front matter.
 
     The same lines :func:`_year` trusts for a date, kept as text: a conference
@@ -323,18 +469,43 @@ def _venue(pages: Sequence[Page]) -> str | None:
         trimmed = _trim_venue(raw)
         if len(trimmed) >= _MIN_VENUE_CHARS:
             return trimmed
-    return None
+    return _venue_from_info(info)
+
+
+def _venue_from_info(info: Mapping[str, str]) -> str | None:
+    """A venue named in ``/Subject``, which some publishers use for it.
+
+    One paper in the benchmark states its conference nowhere on page one and only
+    here. ``/Subject`` more often holds the abstract, so it is taken only when it
+    reads like a venue and is short enough not to be one.
+    """
+    subject = info.get("subject")
+    if not subject or len(subject) > _MAX_VENUE_CHARS or not _VENUE_LINE.search(subject):
+        return None
+    return " ".join(subject.split())
 
 
 def _trim_venue(line: str) -> str:
     """Drop the address or pagination printed after a venue name."""
+    segments = [part.strip() for part in line.split(",")]
+    if segments and _ACRONYM_VENUE.match(segments[0]):
+        # "SOSP’07, October 14–17, 2007, Stevenson, Washington, USA." — the
+        # acronym already carries the year, and the rest is a date and a place.
+        return segments[0].rstrip(" .")
+
     kept: list[str] = []
-    for segment in (part.strip() for part in line.split(",")):
+    for segment in segments:
         if _PAGE_RANGE.match(segment):
             break
-        kept.append(segment)
-        if _YEAR.search(segment):
-            break
+        match = _YEAR.search(segment)
+        if not match:
+            kept.append(segment)
+            continue
+        # A page number printed after the year is not part of the venue, but a
+        # closing bracket is: "(NIPS 2017)" must not become "(NIPS 2017".
+        tail = segment[match.end() :].strip()
+        kept.append(segment[: match.end()].strip() if tail.isdigit() else segment)
+        break
     return ", ".join(kept).rstrip(" .")
 
 
@@ -387,7 +558,15 @@ def _year(info: Mapping[str, str], pages: Sequence[Page]) -> int | None:
 
     A venue or copyright line is trusted over an arXiv stamp because the stamp
     dates *that upload*, not the work: the same paper's current arXiv line reads
-    ``2 Aug 2023`` for its seventh revision.
+    ``2 Aug 2023`` for its seventh revision. **The stamp's identifier is removed
+    before the line is read**, because its first four digits are the submission's
+    year and month and look exactly like a year: ``arXiv:2004.04906v3 [cs.CL] 30
+    Sep 2020`` dated a 2020 paper to 2004.
+
+    Failing the page, only info-dictionary keys that claim to state *publication*
+    are read. ``/CreationDate`` and ``/ModDate`` date the file and are not
+    consulted at all: one paper here was re-saved in 2014 and published in 2012,
+    and the same dictionary says 2012 three times over.
 
     Returns ``None`` rather than guessing, on the module's standing principle
     that a wrong value is worse than a missing one — a year is part of the
@@ -399,19 +578,15 @@ def _year(info: Mapping[str, str], pages: Sequence[Page]) -> int | None:
         for line in lines:
             if not marker.search(line):
                 continue
-            for candidate in _YEAR.findall(line):
+            for candidate in _YEAR.findall(_ARXIV_ID.sub(" ", line)):
                 value = int(candidate)
                 if 1900 <= value <= upper_bound:
                     return value
-    # /CreationDate is the file's creation, not the paper's publication, so it is
-    # only a fallback: "D:20240115120000+05'00'".
-    created = info.get("creationdate") or info.get("moddate")
-    if created:
-        digits = re.sub(r"^D:", "", created)[:4]
-        if digits.isdigit():
-            value = int(digits)
-            if 1900 <= value <= upper_bound:
-                return value
+    # A venue names its year wherever it is stated, page or dictionary.
+    for source in (_venue_from_info(info) or "", *(info.get(key, "") for key in _PUBLICATION_KEYS)):
+        match = _YEAR.search(source)
+        if match and 1900 <= int(match.group()) <= upper_bound:
+            return int(match.group())
     return None
 
 
@@ -451,5 +626,5 @@ def extract_metadata(
         keywords=_keywords(normalized, pages),
         year=_year(normalized, pages),
         doi=_doi(normalized, pages),
-        venue=_venue(pages),
+        venue=_venue(normalized, pages),
     )

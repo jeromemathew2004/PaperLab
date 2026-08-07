@@ -159,14 +159,20 @@ class TestYear:
     def test_reads_the_publication_year_from_page_one(self) -> None:
         assert extract_metadata(None, [page(TITLE_BLOCK)]).year == 2017
 
-    def test_falls_back_to_the_pdf_creation_date(self) -> None:
+    def test_the_file_date_is_not_the_publication_year(self) -> None:
+        """It dates the file. One paper here was re-saved in 2014, published in
+        2012, and said 2012 three times in the same dictionary — reading
+        /ModDate produced a confidently wrong citation."""
         metadata = extract_metadata({"/CreationDate": "D:20240115120000+05'00'"}, [page("Body.")])
 
-        assert metadata.year == 2024
+        assert metadata.year is None
 
-    def test_page_text_wins_over_creation_date(self) -> None:
+    def test_a_key_that_claims_publication_is_read(self) -> None:
+        assert extract_metadata({"/Published": "2012"}, [page("Body.")]).year == 2012
+
+    def test_page_text_wins_over_the_dictionary(self) -> None:
         """The file may be regenerated long after publication."""
-        metadata = extract_metadata({"/CreationDate": "D:20240115120000"}, [page(TITLE_BLOCK)])
+        metadata = extract_metadata({"/Published": "2024"}, [page(TITLE_BLOCK)])
 
         assert metadata.year == 2017
 
@@ -357,3 +363,223 @@ class TestRobustness:
         metadata = extract_metadata({"/Title": "A Clean Title\x00"}, [])
 
         assert metadata.title == "A Clean Title"
+
+
+class TestAuthorBlocks:
+    """Author lists as real papers lay them out.
+
+    Every case here is a layout that lost authors on a paper in
+    ``benchmarks/metadata/v1.json``: the block wraps, or it is punctuated with
+    spaces rather than commas, or the information dictionary is lying.
+    """
+
+    def test_a_junk_author_field_is_rejected(self) -> None:
+        """A Word-produced PDF named its nine authors 'Rose' — the account that
+        made the file. Junk titles were screened; junk authors were not."""
+        metadata = extract_metadata(
+            {"/Author": "Rose"},
+            [page("Dynamo: A Store\nGiuseppe DeCandia, Deniz Hastorun\nAmazon.com\nAbstract")],
+        )
+
+        assert metadata.authors == ("Giuseppe DeCandia", "Deniz Hastorun")
+
+    def test_a_single_name_in_the_dictionary_is_still_trusted(self) -> None:
+        """One credible name is an author list; a login name is not."""
+        metadata = extract_metadata({"/Author": "Ada Lovelace"}, [page("A Paper\nAbstract")])
+
+        assert metadata.authors == ("Ada Lovelace",)
+
+    def test_the_whole_block_is_read_not_only_its_first_line(self) -> None:
+        """Returning at the first line gave five of Bigtable's nine authors —
+        a truncated citation that scores as a partial success."""
+        block = (
+            "Bigtable: A Distributed Storage System\n"
+            "Fay Chang, Jeffrey Dean, Sanjay Ghemawat\n"
+            "Mike Burrows, Tushar Chandra\n"
+            "ffay,jeff@google.com\n"
+            "Abstract"
+        )
+
+        assert extract_metadata(None, [page(block)]).authors == (
+            "Fay Chang",
+            "Jeffrey Dean",
+            "Sanjay Ghemawat",
+            "Mike Burrows",
+            "Tushar Chandra",
+        )
+
+    def test_a_trailing_and_line_belongs_to_the_block(self) -> None:
+        block = (
+            "Dynamo: A Store\n"
+            "Giuseppe DeCandia, Deniz Hastorun,\n"
+            "Alex Pilchin, Peter Vosshall\n"
+            "and Werner Vogels\n"
+            "Amazon.com\n"
+            "ABSTRACT"
+        )
+
+        assert extract_metadata(None, [page(block)]).authors[-1] == "Werner Vogels"
+
+    def test_a_company_under_the_block_is_not_read_as_a_name(self) -> None:
+        """'Facebook AI' is shaped exactly like a name. What separates it from a
+        wrapped list's last line is that nothing said the list continued: the
+        line above ended without a comma and this one does not open with 'and'."""
+        block = "A Paper\nSewon Min†, Danqi Chen‡\nFacebook AI\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == ("Sewon Min", "Danqi Chen")
+
+    def test_the_block_stops_at_the_affiliation(self) -> None:
+        block = "A Paper\nJason Wei, Xuezhi Wang\nGoogle Research, Brain Team\nDenny Zhou\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == ("Jason Wei", "Xuezhi Wang")
+
+    def test_names_separated_only_by_spaces_are_split(self) -> None:
+        """Five papers lost their entire author list to this, because the
+        comma-based test read the row as more title."""
+        block = "A Paper\nJason Wei Xuezhi Wang Dale Schuurmans Maarten Bosma\nGoogle\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == (
+            "Jason Wei",
+            "Xuezhi Wang",
+            "Dale Schuurmans",
+            "Maarten Bosma",
+        )
+
+    def test_a_middle_initial_keeps_its_name_whole(self) -> None:
+        """Fixed pairing splits 'Daniel M. Ziegler' and then mis-groups every
+        name after it."""
+        block = "A Paper\nRewon Child Aditya Ramesh Daniel M. Ziegler Jeffrey Wu\nOpenAI\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == (
+            "Rewon Child",
+            "Aditya Ramesh",
+            "Daniel M. Ziegler",
+            "Jeffrey Wu",
+        )
+
+    def test_footnote_markers_delimit_names_where_they_exist(self) -> None:
+        block = "A Paper\nTom B. Brown∗ Benjamin Mann∗ Nick Ryder∗\nOpenAI\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == (
+            "Tom B. Brown",
+            "Benjamin Mann",
+            "Nick Ryder",
+        )
+
+    def test_a_marker_is_not_part_of_a_comma_separated_name(self) -> None:
+        block = "A Paper\nSewon Min†, Danqi Chen‡, Wen-tau Yih\nUniversity of Washington\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == (
+            "Sewon Min",
+            "Danqi Chen",
+            "Wen-tau Yih",
+        )
+
+    def test_the_space_before_an_initials_period_is_closed(self) -> None:
+        """A text layer prints 'Quoc V . Le'."""
+        block = "A Paper\nBrian Ichter Fei Xia Ed H. Chi Quoc V . Le\nGoogle\nAbstract"
+
+        assert extract_metadata(None, [page(block)]).authors == (
+            "Brian Ichter",
+            "Fei Xia",
+            "Ed H. Chi",
+            "Quoc V. Le",
+        )
+
+    def test_a_lowercase_particle_survives_verbatim(self) -> None:
+        block = "A Paper\nArthur Mensch, Diego de las Casas, Pierre Stock\nAbstract"
+
+        assert "Diego de las Casas" in extract_metadata(None, [page(block)]).authors
+
+    def test_a_space_separated_row_ends_the_title(self) -> None:
+        block = (
+            "Chain-of-Thought Prompting Elicits Reasoning\n"
+            "in Large Language Models\n"
+            "Jason Wei Xuezhi Wang Dale Schuurmans Maarten Bosma\n"
+            "Google Research, Brain Team\n"
+            "Abstract"
+        )
+
+        assert (
+            extract_metadata(None, [page(block)]).title
+            == "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models"
+        )
+
+    def test_a_title_of_capitalized_words_is_not_an_author_row(self) -> None:
+        """'Attention Is All You Need' is four name-shaped tokens."""
+        assert extract_metadata(None, [page(TITLE_BLOCK)]).title == "Attention Is All You Need"
+
+
+class TestVenue:
+    def test_a_page_number_after_the_year_is_dropped(self) -> None:
+        block = "Bigtable\nAbstract\nBody.\nTo appear in OSDI 2006 1"
+
+        assert extract_metadata(None, [page(block)]).venue == "To appear in OSDI 2006"
+
+    def test_a_closing_bracket_after_the_year_is_kept(self) -> None:
+        block = (
+            "A Paper\nAbstract\n"
+            "31st Conference on Neural Information Processing Systems (NIPS 2017), Long Beach."
+        )
+
+        assert (
+            extract_metadata(None, [page(block)]).venue
+            == "31st Conference on Neural Information Processing Systems (NIPS 2017)"
+        )
+
+    def test_a_conference_acronym_footer_is_the_venue(self) -> None:
+        """ACM prints it above the copyright line, which a venue scanner reading
+        prose markers alone would take instead."""
+        block = (
+            "Dynamo\nAbstract\n"
+            "SOSP’07, October 14–17, 2007, Stevenson, Washington, USA.\n"
+            "Copyright 2007 ACM 978-1-59593-591-5/07/0010...$5.00."
+        )
+
+        assert extract_metadata(None, [page(block)]).venue == "SOSP’07"
+
+    def test_a_venue_named_only_in_the_subject_field_is_read(self) -> None:
+        metadata = extract_metadata(
+            {"/Subject": "2016 IEEE Conference on Computer Vision and Pattern Recognition"},
+            [page("Deep Residual Learning\nAbstract\nBody.")],
+        )
+
+        assert metadata.venue == "2016 IEEE Conference on Computer Vision and Pattern Recognition"
+        assert metadata.year == 2016
+
+    def test_a_subject_holding_an_abstract_is_not_a_venue(self) -> None:
+        """Most publishers put the abstract there."""
+        subject = (
+            "We present a method that was evaluated at a conference on nothing in particular, "
+            "and it works well across a wide range of tasks and datasets, as we show below "
+            "in considerable detail over many pages of careful and repetitive evaluation."
+        )
+
+        assert extract_metadata({"/Subject": subject}, [page("A Paper\nAbstract")]).venue is None
+
+    def test_the_page_wins_over_the_subject_field(self) -> None:
+        metadata = extract_metadata(
+            {"/Subject": "2016 IEEE Conference on Computer Vision and Pattern Recognition"},
+            [page("A Paper\nAbstract\nProceedings of NAACL-HLT 2019, pages 4171-4186")],
+        )
+
+        assert metadata.venue == "Proceedings of NAACL-HLT 2019"
+
+
+class TestArxivStamps:
+    def test_an_arxiv_identifier_is_not_a_year(self) -> None:
+        """arXiv:2004.04906 is April 2020. Read as a year it is fifteen years
+        wrong, and it hit three papers in the corpus."""
+        block = "A Paper\nAbstract\narXiv:2004.04906v3  [cs.CL]  30 Sep 2020"
+
+        assert extract_metadata(None, [page(block)]).year == 2020
+
+    def test_a_venue_line_still_wins_over_the_stamp(self) -> None:
+        """The stamp dates that upload, not the work."""
+        block = (
+            "A Paper\nAbstract\n"
+            "36th Conference on Neural Information Processing Systems (NeurIPS 2022).\n"
+            "arXiv:2201.11903v6  [cs.CL]  10 Jan 2023"
+        )
+
+        assert extract_metadata(None, [page(block)]).year == 2022
