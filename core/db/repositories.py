@@ -95,6 +95,7 @@ class PaperRepository:
             abstract=metadata.abstract,
             doi=metadata.doi,
             year=metadata.year,
+            venue=metadata.venue,
             authors=list(metadata.authors),
             keywords=list(metadata.keywords),
             storage_path=storage_path,

@@ -53,7 +53,20 @@ _NON_TITLE_LINE = re.compile(
     r"preprint|copyright|proceedings|conference|doi:)\b",
     re.IGNORECASE,
 )
-_AUTHOR_TOKEN = re.compile(r"^[A-Z][A-Za-z'`\-\.]*$")
+_NAME_PUNCTUATION = frozenset("'`-.")
+
+
+def _is_name_token(token: str) -> bool:
+    """Whether a token could be part of a person's name.
+
+    A function rather than a regular expression because ``[A-Z]`` is ASCII-only,
+    and the author it silently dropped was Łukasz Kaiser. ``str.isupper`` knows
+    about the rest of the alphabet.
+    """
+    if not token or not token[0].isupper():
+        return False
+    return all(character.isalpha() or character in _NAME_PUNCTUATION for character in token)
+
 
 # Front-matter that is printed *above* the title: publisher permission notices,
 # proceedings headers, copyright lines, arXiv stamps. Skipped rather than treated
@@ -78,6 +91,17 @@ _VENUE_LINE = re.compile(
     re.IGNORECASE,
 )
 _ARXIV_LINE = re.compile(r"\barxiv:", re.IGNORECASE)
+_PAGE_RANGE = re.compile(r"^(?:pages|pp\.?)\b", re.IGNORECASE)
+_BODY_START = re.compile(r"^(?:abstract|introduction|\d+[.)]?\s+introduction)\b", re.IGNORECASE)
+
+_MIN_VENUE_CHARS = 6
+_AUTHOR_SCAN_WINDOW = 40
+"""Lines of page one searched for an author block.
+
+Wider than the title scan because papers that set one author per line interleave
+each with an affiliation and an e-mail, so eight authors occupy twenty-four
+lines before the abstract begins.
+"""
 
 _TITLE_SCAN_WINDOW = 20
 """Lines of page one inspected while looking for the title.
@@ -193,7 +217,7 @@ def _looks_like_single_author(line: str) -> bool:
     if not _FOOTNOTE_MARKER.search(line):
         return False
     tokens = _FOOTNOTE_MARKER.sub("", line).split()
-    return 1 < len(tokens) <= 4 and all(_AUTHOR_TOKEN.match(token) for token in tokens)
+    return 1 < len(tokens) <= 4 and all(_is_name_token(token) for token in tokens)
 
 
 def _looks_like_authors(line: str) -> bool:
@@ -206,12 +230,20 @@ def _looks_like_authors(line: str) -> bool:
     named = 0
     for candidate in candidates:
         tokens = candidate.split()
-        if 1 < len(tokens) <= 4 and all(_AUTHOR_TOKEN.match(token) for token in tokens):
+        if 1 < len(tokens) <= 4 and all(_is_name_token(token) for token in tokens):
             named += 1
     return named >= 2
 
 
 def _authors(info: Mapping[str, str], pages: Sequence[Page], title: str | None) -> tuple[str, ...]:
+    """The author list, from the info dictionary or the page-one author block.
+
+    Three sources in descending order of confidence. The info dictionary when it
+    has one; then a single line carrying several names, which is unambiguous;
+    then a *column* of one name per line, which is not, and is therefore read
+    last and under the extra condition described in
+    :func:`_authors_one_per_line`.
+    """
     raw = info.get("author")
     if raw:
         parsed = tuple(part.strip() for part in _AUTHOR_SPLIT.split(raw) if part.strip())
@@ -224,7 +256,86 @@ def _authors(info: Mapping[str, str], pages: Sequence[Page], title: str | None) 
             continue
         if _looks_like_authors(line):
             return tuple(part.strip() for part in _AUTHOR_SPLIT.split(line) if part.strip())
-    return ()
+    return _authors_one_per_line(pages[0], title)
+
+
+def _authors_one_per_line(page: Page, title: str | None) -> tuple[str, ...]:
+    """Read an author block laid out one name per line.
+
+    Two names on a line is self-evidently an author list; one name is not --
+    ``Google Brain`` and ``Language Understanding`` are both shaped exactly like
+    a name. What disambiguates it is the *layout* these papers use: each author
+    is followed by their affiliation and e-mail, so a name-shaped line
+    immediately followed by an affiliation is an author, and a name-shaped line
+    that is *itself* an affiliation is not.
+
+    Scanning stops at the abstract, because everything below it is prose in which
+    name-shaped lines mean something else entirely.
+    """
+    lines = [line.strip() for line in page.text.splitlines()]
+    found: list[str] = []
+    for index, line in enumerate(lines[:_AUTHOR_SCAN_WINDOW]):
+        if not line:
+            continue
+        if _BODY_START.match(line):
+            break
+        if (title and line in title) or _NON_TITLE_LINE.search(line):
+            continue
+        if not _is_name_shaped(line) or not _followed_by_affiliation(lines, index):
+            continue
+        name = " ".join(_FOOTNOTE_MARKER.sub("", line).split())
+        if name and name not in found:
+            found.append(name)
+    return tuple(found)
+
+
+def _is_name_shaped(line: str) -> bool:
+    """Whether a line is two to four capitalized, name-like tokens."""
+    tokens = _FOOTNOTE_MARKER.sub("", line).split()
+    return 1 < len(tokens) <= 4 and all(_is_name_token(token) for token in tokens)
+
+
+def _followed_by_affiliation(lines: Sequence[str], index: int) -> bool:
+    """Whether the next non-empty line is an affiliation or e-mail."""
+    for following in lines[index + 1 : index + 4]:
+        if not following:
+            continue
+        return bool(_NON_TITLE_LINE.search(following))
+    return False
+
+
+def _venue(pages: Sequence[Page]) -> str | None:
+    """Where the paper says it was published, from its own front matter.
+
+    The same lines :func:`_year` trusts for a date, kept as text: a conference
+    footer or a proceedings header states the venue outright, and no other line
+    on the page does.
+
+    Trailing page ranges and locations are dropped by keeping comma-separated
+    segments only up to the one carrying the year -- ``31st Conference on Neural
+    Information Processing Systems (NIPS 2017), Long Beach, CA, USA.`` is a venue
+    followed by an address, and ``Proceedings of NAACL-HLT 2019, pages
+    4171-4186`` is a venue followed by pagination.
+    """
+    for raw in (line.strip() for line in (pages[0].text.splitlines() if pages else [])):
+        if not raw or not _VENUE_LINE.search(raw):
+            continue
+        trimmed = _trim_venue(raw)
+        if len(trimmed) >= _MIN_VENUE_CHARS:
+            return trimmed
+    return None
+
+
+def _trim_venue(line: str) -> str:
+    """Drop the address or pagination printed after a venue name."""
+    kept: list[str] = []
+    for segment in (part.strip() for part in line.split(",")):
+        if _PAGE_RANGE.match(segment):
+            break
+        kept.append(segment)
+        if _YEAR.search(segment):
+            break
+    return ", ".join(kept).rstrip(" .")
 
 
 def _abstract(
@@ -340,4 +451,5 @@ def extract_metadata(
         keywords=_keywords(normalized, pages),
         year=_year(normalized, pages),
         doi=_doi(normalized, pages),
+        venue=_venue(pages),
     )

@@ -169,6 +169,11 @@ Next.js / TypeScript / Tailwind
   model at it — while routing, planning, synthesis and critique escalate. Three
   cloud calls per question instead of seven.
   → [ADR-0011](docs/adr/0011-local-first-tiered-inference.md)
+- **Extraction is measured, not assumed.** Bibliographic extraction has a
+  versioned ground-truth dataset built from real papers, a per-field scorer, and
+  a regression gate in the normal test run — because the defects that reached
+  user-facing output were invisible to a suite built from invented fixtures.
+  → [ADR-0012](docs/adr/0012-metadata-extraction-is-evaluated.md)
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
   chunk content treated as untrusted data in prompts — never as instructions.

@@ -200,6 +200,12 @@ class TestRealFrontMatter:
         "Noam Shazeer∗\n"
         "Google Brain\n"
         "noam@google.com\n"
+        "Aidan N. Gomez∗ †\n"
+        "University of Toronto\n"
+        "aidan@cs.toronto.edu\n"
+        "Łukasz Kaiser∗\n"
+        "Google Brain\n"
+        "lukaszkaiser@google.com\n"
         "Abstract\n"
         "The dominant sequence transduction models are based on complex recurrent or "
         "convolutional neural networks.\n"
@@ -269,6 +275,61 @@ class TestRealFrontMatter:
         )
 
         assert extract_metadata(None, [page(body)]).year is None
+
+    def test_authors_set_one_per_line_are_all_found(self) -> None:
+        """This paper has no author line at all — each name sits alone above its
+        affiliation, which the two-names-on-a-line rule cannot see."""
+        authors = extract_metadata(None, [page(self.TRANSFORMER)]).authors
+
+        assert authors == (
+            "Ashish Vaswani",
+            "Noam Shazeer",
+            "Aidan N. Gomez",
+            "Łukasz Kaiser",
+        )
+
+    def test_a_non_ascii_name_is_not_dropped(self) -> None:
+        """'Ł' is not in [A-Z], which silently lost Łukasz Kaiser."""
+        assert "Łukasz Kaiser" in extract_metadata(None, [page(self.TRANSFORMER)]).authors
+
+    def test_an_affiliation_is_not_mistaken_for_an_author(self) -> None:
+        """'Google Brain' is shaped exactly like a name and is followed by an
+        e-mail, so layout alone would admit it."""
+        authors = extract_metadata(None, [page(self.TRANSFORMER)]).authors
+
+        assert "Google Brain" not in authors
+        assert not any("@" in author for author in authors)
+
+    def test_the_title_is_not_collected_as_an_author(self) -> None:
+        assert (
+            "Attention Is All You Need"
+            not in extract_metadata(None, [page(self.TRANSFORMER)]).authors
+        )
+
+    def test_a_single_line_author_list_still_wins(self) -> None:
+        """The unambiguous form must keep taking precedence over the column."""
+        authors = extract_metadata(None, [page(self.BERT)]).authors
+
+        assert authors == ("Jacob Devlin", "Ming-Wei Chang", "Kenton Lee", "Kristina Toutanova")
+
+    def test_prose_below_the_abstract_yields_no_authors(self) -> None:
+        """Name-shaped lines mean something else entirely once the body starts."""
+        body = "A Title Here\nAbstract\nDeep Learning\nMachine Translation\nuni@example.edu\n"
+
+        assert extract_metadata(None, [page(body)]).authors == ()
+
+    def test_the_venue_drops_the_trailing_address(self) -> None:
+        metadata = extract_metadata(None, [page(self.TRANSFORMER)])
+
+        assert metadata.venue == (
+            "31st Conference on Neural Information Processing Systems (NIPS 2017)"
+        )
+
+    def test_the_venue_drops_the_page_range(self) -> None:
+        assert extract_metadata(None, [page(self.BERT)]).venue == "Proceedings of NAACL-HLT 2019"
+
+    def test_a_paper_stating_no_venue_reports_none(self) -> None:
+        assert extract_metadata(None, [page("A Title\nSome body text.\n")]).venue is None
 
 
 class TestDoi:

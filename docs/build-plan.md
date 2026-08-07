@@ -697,6 +697,40 @@ than being systematically wrong. Worth noting that two runs at temperature 0
 produced different text — a hosted MoE model is not bit-deterministic, which is
 exactly why `PRD.md` §12 requires mean ± std over ≥3 runs.
 
+**Metadata extraction fixed, then made an evaluated subsystem (ADR-0012).**
+Three defects, all found by building the comparison rather than by the test
+suite: the title came out **empty** because a three-line permission notice sits
+above it and the scan stopped at line one; the year came out **2014** from `WMT
+2014` in the abstract, thirty lines above the `NIPS 2017` footer; and `[A-Z]`
+being ASCII-only silently dropped Łukasz Kaiser.
+
+- **Front matter is skipped, not stopped at.** A non-title line means "publisher
+  banner above the title" before the title starts and "author block" after it.
+- **Venue is extracted and persisted** (`0005_paper_venue`), verbatim as printed
+  rather than normalised to a canonical name — no printed-to-canonical mapping
+  exists in the project and inventing one turns a quotable fact into a guess.
+- **The year is read only from lines claiming to state one**, venue/copyright
+  before an arXiv stamp: that stamp dates *the upload*, and this paper's reads
+  2023 for revision seven. Its `/CreationDate` is 2024. Nothing stated means
+  `None`.
+- **Authors laid out one per line are read** by pairing a name-shaped line with
+  the affiliation beneath it — which is what separates `Ashish Vaswani*` from
+  `Google Brain`, since both are shaped like names.
+
+The benchmark is the durable part: `benchmarks/metadata/v1.json` carries the PDF
+info dict *and* page-one text for each paper, because `datasets/papers/` is
+git-ignored and one of the two papers has an **empty** info dict while the other
+supplies its title through it — a dataset holding only page text would measure a
+fiction for the second. Scoring is per field (F1 over the author set), gated in
+the ordinary unit run, currently 1.00 across all four fields over two papers.
+Two papers is a small corpus: the honest reading is "nothing regressed".
+
+**Existing paper rows keep their old metadata.** Ingestion short-circuits on
+checksum for a `READY` paper, so re-extraction needs a delete and re-ingest —
+deliberately not done to the user's data, and the first concrete argument for
+building `POST /v1/papers/{id}/reindex` (which should refresh metadata, chunks,
+embeddings and Chroma entries atomically).
+
 **Next up:** Day 19 — curate the benchmark corpus.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**

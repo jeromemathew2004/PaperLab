@@ -111,6 +111,12 @@ class PaperMetadata:
     keywords: tuple[str, ...] = ()
     year: int | None = None
     doi: str | None = None
+    venue: str | None = None
+    """Where the work was published, as the paper's own front matter states it --
+    "Proceedings of NAACL-HLT 2019". Kept verbatim rather than normalised to a
+    canonical short name: no mapping from printed venue lines to canonical names
+    exists in the project, and inventing one would turn a quotable fact into a
+    guess. :mod:`core.evaluation.metadata` measures how close this gets."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -100,6 +100,11 @@ class Paper(Base):
     doi: Mapped[str | None] = mapped_column(Text)
     year: Mapped[int | None] = mapped_column(Integer)
 
+    venue: Mapped[str | None] = mapped_column(Text)
+    """Where the work was published, as its own front matter states it. Stored
+    verbatim rather than normalised to a canonical name -- see
+    ``core.parser.document.PaperMetadata.venue``."""
+
     authors: Mapped[list[str]] = mapped_column(JSONB, default=list)
     """JSONB rather than a join table: authors are read as a whole list, never
     queried individually in v1, and never shared between papers as entities."""
