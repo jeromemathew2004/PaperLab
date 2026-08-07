@@ -258,8 +258,12 @@ default. The ones you are most likely to change:
 Both directories are created on first run. Ingestion needs PostgreSQL and Ollama;
 `rag ask` needs the index and Ollama, but no database.
 
-Planned commands — `papers`, `stats`, `evaluate`, `compare`, `review`, `benchmark` —
-each land as one module plus one registry entry, without touching existing commands.
+`rag benchmark` scores the platform against its datasets: `metadata` reports
+extraction accuracy per field (offline — no database, model or network),
+`generate` builds retrieval ground truth over the indexed corpus, and `inspect`
+names the queries a human should validate. Planned commands — `papers`, `stats`,
+`evaluate`, `compare`, `review` — each land as one module plus one registry
+entry, without touching existing commands.
 
 ## Roadmap
 

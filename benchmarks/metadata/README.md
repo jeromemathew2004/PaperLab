@@ -83,6 +83,14 @@ single figure would let a venue regression hide behind a title fix.
 Absent-and-not-expected counts as correct: a paper that states no venue is
 extracted correctly by finding none.
 
+## Which paper to add next
+
+Not whichever one is to hand. [`../corpus-coverage.md`](../corpus-coverage.md)
+surveys every PDF in `datasets/papers/` against the layouts and metadata patterns
+already covered, and ranks the additions by what each one newly exercises. It
+also records the measured state that motivates the next batch: extraction is
+fully correct on **2 of 17** papers, and those two are the two already in here.
+
 ## Adding a paper
 
 1. Put the PDF in `datasets/papers/`.

@@ -1,0 +1,465 @@
+{
+  "schema_version": 1,
+  "description": "Retrieval ground truth generated with LLM assistance and pooled across every retrieval strategy, then validated by hand in part. See benchmarks/retrieval/README.md.",
+  "chunking": {
+    "strategy": "recursive",
+    "chunk_size": "1000",
+    "chunk_overlap": "150"
+  },
+  "papers": [
+    {
+      "checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "chunk_count": 57
+    },
+    {
+      "checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "title": null,
+      "chunk_count": 45
+    }
+  ],
+  "queries": [
+    {
+      "id": "q0001",
+      "text": "What are the feed-forward filter sizes used for BERT when the hidden size H is 768 and 1024?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0017",
+      "validated": true,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0017",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0002",
+      "text": "What is the reported score for the concatenation of the last four hidden layers using the BERTBASE feature-based approach on the CoNLL-2003 NER task?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0049",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0049",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0047",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0048",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0050",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0056",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0003",
+      "text": "Which prior work used unidirectional language models for pre-training?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0006",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0001",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0004",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0006",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0009",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0012",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0013",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0020",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0003",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0052",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0004",
+      "text": "What type of language modeling objective has been used to pre-train word embedding vectors?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0009",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0004",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0006",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0009",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0010",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0012",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0013",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0020",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0054",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0001",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0024",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0005",
+      "text": "What dev set accuracy on SST-2 is reported for the BERT configuration with 12 layers, hidden size 1024, and 16 attention heads?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0048",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0048",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0006",
+      "text": "Which major NLP benchmarks does ELMo improve the state of the art for?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0010",
+      "validated": true,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0011",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0003",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0004",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0010",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0007",
+      "text": "What are the probabilities of replacing a selected token with the [MASK] token, a random token, or leaving it unchanged during the pretraining masking procedure?",
+      "paper_checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+      "source_chunk_id": "987545ffb087f1ec-0022",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "987545ffb087f1ec-0022",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0055",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0056",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0054",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0008",
+      "text": "What three criteria are used to compare self-attention layers with recurrent and convolutional layers in sequence transduction models?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0025",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0021",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0025",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0026",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0022",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0027",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0028",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0009",
+      "text": "Which model architecture eliminates recurrence and uses only attention mechanisms to capture global dependencies?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0005",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0001",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0005",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0008",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0010",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0043",
+          "grade": 2
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0006",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0016",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0017",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0007",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0018",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0025",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0026",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0010",
+      "text": "What BLEU score does the base Transformer model achieve on the English-to-German newstest2013 development set?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0037",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0037",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0036",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0042",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0011",
+      "text": "To what dimensions are queries, keys, and values projected in each head of multi-head attention?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0016",
+      "validated": true,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0014",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0016",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0017",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0038",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0012",
+      "text": "What F1 score does the 4-layer Transformer achieve in the semi-supervised setting for English constituency parsing on WSJ Section 23?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0041",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0041",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0042",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0040",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0013",
+      "text": "What is the asymptotic maximum path length when self‑attention is restricted to a neighborhood of size r?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0027",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0022",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0027",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0021",
+          "grade": 1
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0025",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0014",
+      "text": "On which WMT 2014 translation tasks did the Transformer achieve state-of-the-art performance?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0043",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0001",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0035",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0043",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0030",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0015",
+      "text": "What scaling factor is applied to the dot products in Scaled Dot-Product Attention?",
+      "paper_checksum": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "source_chunk_id": "bdfaa68d8984f0dc-0014",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0014",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0015",
+          "grade": 2
+        },
+        {
+          "chunk_id": "bdfaa68d8984f0dc-0016",
+          "grade": 1
+        }
+      ]
+    }
+  ]
+}

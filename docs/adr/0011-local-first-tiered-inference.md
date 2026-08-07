@@ -77,6 +77,34 @@ equivalent ones — a provider holds a lazily-built chat model, and `OllamaProvi
 probes the daemon once per instance for `supports_tools`, so duplicating it would
 add a round trip to the default path.
 
+### Amendment (Day 19): "grading" is two tasks, and only one of them is light
+
+The measurement above put *retrieval grading* on the light tier: a 3B local model
+scored 3/3 on labelled cases, and it is up to nine of the ~13 calls a question
+makes. That result stands and is unchanged.
+
+Building the retrieval benchmark reused the word for a different job — grading a
+candidate passage 0–2 against a question, to produce **ground truth** — and the
+result did not transfer. In the first labelled run the hand-validated sample was
+wrong on **three of three** queries: for "what is the feed-forward filter size
+when H is 768", the passage stating *"we set the feed-forward/filter size to be
+4H, i.e., 3072 for the H = 768"* graded **1**, while a hyperparameter table that
+never mentions filter size graded **2**. A Transformer question's only grade-2
+passage came from the BERT paper.
+
+The distinction is consequence, not difficulty. Inside the retrieval loop a wrong
+grade costs one extra rewrite and the next turn recovers. In a benchmark the
+grade *is* the ground truth every future score is measured against, so a wrong
+one is permanent and invisible — it lowers recall for every strategy at once,
+which reads as "retrieval got worse".
+
+So `rag benchmark generate` runs both writing and grading on the heavy tier.
+Regraded, the same corpus produced 73 labels rather than 119 over 15 queries, and
+the validated sample needed one correction rather than three. Labelling is a rare
+offline batch, not a per-query path, so ADR-0011's cost argument does not apply
+to it — but grading remains most of the calls, so a large corpus is a batched job
+against a free tier's daily quota rather than a free one.
+
 ### Rejected: escalate on quality rather than by role
 
 Trying local first and retrying on the cloud when the answer is poor needs a

@@ -75,7 +75,11 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Days 15-16 — the FastAPI layer. `api/` in the conventional
+**Last completed:** Day 19 — the retrieval benchmark and the corpus coverage
+report. See the Day 19 block below; **1064 unit tests green**, all four gates
+clean.
+
+**Previously:** Days 15-16 — the FastAPI layer. `api/` in the conventional
 shape (`routers/`, `schemas/`, `middleware/`, `exceptions/`, `services/`,
 `dependencies.py`, `config.py`), the `Job` table and migration `0002_job`,
 `core/jobs.py` + `core/tasks.py` on Redis/RQ, and `rag worker`. Plus `.env.example`
@@ -664,6 +668,51 @@ hash.
 429, so a fallback chain gave up on exactly the condition it exists to survive;
 verified live, a real Groq → Gemini chain failed outright on a long prompt.
 
+**Day 19 done — retrieval ground truth, and a corpus survey that changes what
+gets added next.** `core/evaluation/benchmark.py` (the dataset, its loader and
+the validation sampler), `core/evaluation/labelling.py` (question writing,
+candidate pooling, grading), two prompts, and `rag benchmark generate` /
+`inspect`. `benchmarks/retrieval/v1.json` holds **15 queries, 73 labels over 2
+papers, 20% hand-validated**.
+
+- **Candidates are pooled across every retrieval strategy** — TREC pooling.
+  Labels from one retriever can only mark relevant what that retriever found, so
+  it scores perfect recall against its own blind spot; since dense-vs-BM25-vs-
+  hybrid *is* the project's thesis, single-strategy labelling would rig the
+  comparison the benchmark exists to make. The residual bias is stated rather
+  than hidden: a chunk no strategy retrieves at depth `k` stays unlabelled, so
+  absolute recall is optimistic while the comparison stays fair.
+- **The light tier cannot grade ground truth** (ADR-0011 amendment). The first
+  run's validated sample was wrong on 3 of 3 queries — the passage stating "we
+  set the feed-forward/filter size to be 4H, i.e., 3072 for the H = 768" graded
+  **1** for the question asking exactly that, while a table not mentioning filter
+  size graded **2**. Regraded on the heavy tier: 73 labels rather than 119, and
+  the sample needed one correction instead of three. Grading *inside* the
+  retrieval loop stays local; grading *for the benchmark* does not.
+- **A transient `APIConnectionError` killed a completed run once**, so failures
+  are now skipped per question with a consecutive-failure abort. The regrade hit
+  one and finished.
+- **`rag benchmark inspect --text` prints the passage under each label**, because
+  the README asked a reviewer to judge grades they could only see as chunk ids.
+
+⚠️ **The corpus is 2 papers against `PRD.md` §8's 12-15.** 17 PDFs sit in
+`datasets/papers/`; only the two ingested in Days 15-16 are indexed, and
+re-ingesting the user's papers is explicitly not mine to do. Indexing the
+12-paper NLP/IR cluster and relabelling is the retrieval side's next step.
+
+**`benchmarks/corpus-coverage.md` — the curation record.** Ran the real extractor
+over all 17 PDFs and tabulated venue, publisher, year, domain, author count,
+metadata source and layout traps per paper. The finding that matters:
+**extraction is fully correct on 2 of 17, and those 2 are the two already in the
+metadata benchmark** — it reads 100% because it contains precisely the papers the
+parser handles. Seven reproducible defects fall out, the worst being that an
+arXiv identifier's `YYMM` prefix is read as the year (`arXiv:2004.04906` → 2004
+for a 2020 paper; hits DPR, GPT-3 and RAG) and `/ModDate` becoming ImageNet's
+year (2014) while `/Published` in the same dictionary says 2012. Twenty-one of
+twenty-three layout patterns the corpus already contains are untranscribed. The
+report ranks what to add and what it would newly cover; **adding it turns the
+gate red, which is the point** — transcribe, fail, fix, ratchet the floor up.
+
 **Day 18 done — paper comparison.** `core/agents/compare.py` researches each
 *caller-named* paper and writes an overview plus methods, results, conclusions,
 agreements and disagreements, all with citations resolving to specific passages.
@@ -731,7 +780,12 @@ deliberately not done to the user's data, and the first concrete argument for
 building `POST /v1/papers/{id}/reindex` (which should refresh metadata, chunks,
 embeddings and Chroma entries atomically).
 
-**Next up:** Day 19 — curate the benchmark corpus.
+**Next up:** Days 20-21 — evaluation metrics against the labelled set. Two
+things should land alongside them, both argued in
+`benchmarks/corpus-coverage.md`: index the 12-paper NLP/IR cluster and relabel
+(the retrieval set covers 2 papers today), and transcribe the ranked metadata
+cases so the parser defects that survey found are gated rather than merely
+recorded.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
@@ -904,12 +958,27 @@ both defects found the first time real credentials were configured.
   `GET /v1/jobs/{id}`. Plus the `Job` table + migration `0002_job`,
   `core/jobs.py` (Redis/RQ) and `core/tasks.py` (what the worker runs), and
   `rag worker`. 82 tests, every external dependency stubbed.
+- **Day 17** — `core/agents/review.py` + `POST /v1/literature-review`: per-paper
+  researchers, structured synthesis, critique, returned on a job. `job.result` as
+  a self-describing envelope, migration `0003_job_result`.
+- **Day 18** — `core/agents/compare.py` + `POST /v1/compare`, with the per-paper
+  fan-out extracted to `core/agents/papers.py` and shared with the review.
+  Migration `0004_job_type_comparison`. Verified live.
+- **Out of schedule** — provider tiering (ADR-0011) and its
+  `tests/unit/test_provider_tiers.py`; the metadata fix, its benchmark and
+  ADR-0012, migration `0005_paper_venue`.
+- **Day 19** — `core/evaluation/benchmark.py` + `core/evaluation/labelling.py`,
+  `prompts/benchmark_{query,grade}.yaml`, `rag benchmark generate` / `inspect`,
+  `benchmarks/retrieval/v1.json` (15 queries, 20% validated) and
+  `benchmarks/corpus-coverage.md`.
 
 ### Not yet started
 
-Everything from Day 17 onward. No literature review, comparison, evaluation or
-frontend code exists yet — those directories are scaffolded with docstring-only
-`__init__.py` files.
+`core/evaluation/` holds the two benchmark datasets and their loaders but **no
+metrics** — no Recall@K, Precision@K, MRR, nDCG or LLM-judge scoring exists, so
+nothing yet consumes the labelled set (Days 20-21). `experiments/` and
+`frontend/` are still scaffolded with docstring-only `__init__.py` files.
+`POST /v1/papers/{id}/reindex` remains specified and unbuilt.
 
 ---
 
@@ -1009,8 +1078,13 @@ component ships one or two implementations behind a clean interface.
 - **Day 18** ✅ Paper comparison pipeline + `POST /v1/compare` (job-based).
   The per-paper fan-out moved to `core/agents/papers.py` and is now shared with
   the review rather than copied. **Verified live** — see "Current position".
-- **Day 19** Curate the benchmark corpus; LLM-assisted query and relevance-label
-  generation; manually validate ~20%; version under `datasets/`/`benchmarks/`.
+- **Day 19** ✅ LLM-assisted query and relevance-label generation pooled across
+  every retrieval strategy, 20% hand-validated, versioned as
+  `benchmarks/retrieval/v1.json`; plus `benchmarks/corpus-coverage.md`, which
+  surveys all 17 PDFs and ranks what to add. **Curation is partial by
+  necessity** — only 2 of the 17 papers are indexed, so the labelled set covers
+  2 papers against §8's 12-15. Indexing the rest is a user decision (their
+  papers, their re-ingest).
 - **Days 20-21** Evaluation metrics — Recall@K/Precision@K/MRR/nDCG against the
   labeled set; Faithfulness/Answer Relevancy via LLM judge at temperature 0,
   cached by (prompt hash, model id, config hash, agent id, turn index), reported
