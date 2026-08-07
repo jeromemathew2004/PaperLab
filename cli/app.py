@@ -25,11 +25,12 @@ COMMAND_MODULES = (
     "ingest",
     "ask",
     "worker",
+    "benchmark",
 )
 """Command modules under ``cli.commands``, in the order they appear in ``--help``.
 
 Planned additions -- ``papers``, ``stats``, ``evaluate``, ``compare``,
-``review``, ``benchmark`` -- each land as one module plus one entry here.
+``review`` -- each land as one module plus one entry here.
 """
 
 

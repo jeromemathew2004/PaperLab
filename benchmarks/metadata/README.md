@@ -36,6 +36,35 @@ Keeping `info` matters: one paper here has an **empty** information dictionary
 and is extracted entirely from text, while the other supplies its title through
 it. A dataset recording only page text would measure a fiction for the second.
 
+## Running it
+
+```
+uv run rag benchmark metadata      # the report
+uv run rag benchmark metadata -v   # plus expected-vs-extracted for failures
+```
+
+Exits non-zero when any case is imperfect, so it works as a check and not only
+as a display. Needs no database, model or network.
+
+```
+Metadata Evaluation
+
+Title Accuracy........100%
+
+Author Precision......100%
+Author Recall.........100%
+Author F1.............100%
+
+Venue Accuracy........100%
+
+Year Accuracy.........100%
+
+Corpus Size...........2 papers
+```
+
+The corpus size is part of the report on purpose: 100% over two papers means
+"nothing regressed", not "extraction is solved".
+
 ## Scoring
 
 Per field, never averaged into one number — the fields fail independently and a
@@ -44,9 +73,11 @@ single figure would let a venue regression hide behind a title fix.
 - **title, venue** — exact match after folding case, accents, punctuation and
   spacing. PDFs contain ligatures and inconsistent hyphenation; scoring those as
   mismatches would measure the typesetting.
-- **authors** — F1 over the name set. Missing one author of eight and inventing
-  eight are not the same error, and set-based scoring avoids penalising the
-  column order a two-column author block is read in.
+- **authors** — precision, recall and F1 over the name set, reported separately.
+  Missing one author of eight and inventing eight are not the same error, and the
+  fixes are unrelated: low recall is a layout the scanner does not recognise, low
+  precision is a rule loose enough to admit an affiliation. Set-based scoring
+  avoids penalising the column order a two-column author block is read in.
 - **year** — exact.
 
 Absent-and-not-expected counts as correct: a paper that states no venue is

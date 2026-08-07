@@ -21,6 +21,7 @@ import pytest
 
 from core.evaluation.metadata import (
     DEFAULT_DATASET,
+    REPORTED_METRICS,
     SCORED_FIELDS,
     MetadataCase,
     load_dataset,
@@ -28,7 +29,14 @@ from core.evaluation.metadata import (
     score_dataset,
 )
 
-FLOORS = {"title": 1.0, "authors": 1.0, "venue": 1.0, "year": 1.0}
+FLOORS = {
+    "title": 1.0,
+    "author_precision": 1.0,
+    "author_recall": 1.0,
+    "author_f1": 1.0,
+    "venue": 1.0,
+    "year": 1.0,
+}
 
 
 @pytest.fixture(scope="module")
@@ -70,11 +78,15 @@ class TestTheDatasetItself:
 
 
 class TestAccuracy:
-    @pytest.mark.parametrize("field", SCORED_FIELDS)
-    def test_field_meets_its_floor(self, cases: tuple[MetadataCase, ...], field: str) -> None:
+    @pytest.mark.parametrize("metric", REPORTED_METRICS)
+    def test_metric_meets_its_floor(self, cases: tuple[MetadataCase, ...], metric: str) -> None:
         report = score_dataset(cases)
 
-        assert report.score_for(field) >= FLOORS[field], report.render()
+        assert report.score_for(metric) >= FLOORS[metric], report.render()
+
+    def test_every_reported_metric_has_a_floor(self) -> None:
+        """A metric added without a floor would be measured and never gated."""
+        assert set(FLOORS) == set(REPORTED_METRICS)
 
     def test_every_paper_is_fully_extracted_today(self, cases: tuple[MetadataCase, ...]) -> None:
         """Stated separately from the per-field floors: those permit one bad case
@@ -129,14 +141,79 @@ class TestScoring:
             },
         )
 
-        score = score_case(case)["authors"]
-        assert 0.0 < score < 1.0
+        scored = score_case(case)
+        assert scored["author_precision"] == 1.0
+        assert scored["author_recall"] == pytest.approx(2 / 3)
+        assert 0.0 < scored["author_f1"] < 1.0
+
+    def test_precision_and_recall_fail_independently(self) -> None:
+        """An invented author is a loose rule; a missed one is an unrecognised
+        layout. One number could not tell a reader which happened."""
+        case = MetadataCase(
+            id="invented",
+            info={"/Author": "Ada Lovelace ; Grace Hopper"},
+            page_text="Body.",
+            expected={"title": "", "authors": ["Ada Lovelace"], "venue": "", "year": 0},
+        )
+
+        scored = score_case(case)
+        assert scored["author_recall"] == 1.0
+        assert scored["author_precision"] == 0.5
 
     def test_an_unknown_field_is_reported_rather_than_returning_zero(self) -> None:
         report = score_dataset(load_dataset())
 
         with pytest.raises(KeyError, match="abstract"):
             report.score_for("abstract")
+
+
+class TestReport:
+    def test_it_reads_as_the_report_it_is_meant_to_be(
+        self, cases: tuple[MetadataCase, ...]
+    ) -> None:
+        rendered = score_dataset(cases).render()
+
+        assert rendered.startswith("Metadata Evaluation")
+        for label in ("Title Accuracy", "Author Precision", "Author Recall", "Author F1"):
+            assert label in rendered
+
+    def test_it_states_the_corpus_size(self, cases: tuple[MetadataCase, ...]) -> None:
+        """100% over two papers means "nothing regressed", not "solved" -- which
+        a reader cannot tell without the denominator."""
+        assert f"{len(cases)} papers" in score_dataset(cases).render()
+
+    def test_one_paper_is_not_pluralised(self) -> None:
+        report = score_dataset(load_dataset()[:1])
+
+        assert "1 paper" in report.render()
+        assert "1 papers" not in report.render()
+
+    def test_a_perfect_run_names_no_failures(self, cases: tuple[MetadataCase, ...]) -> None:
+        assert "Failing cases" not in score_dataset(cases).render()
+
+    def test_a_failure_names_the_case(self) -> None:
+        """A score alone does not say which paper to open."""
+        broken = MetadataCase(
+            id="broken-paper",
+            info={},
+            page_text="Body only.",
+            expected={"title": "A Title", "authors": [], "venue": "", "year": 0},
+        )
+
+        rendered = score_dataset([broken]).render()
+
+        assert "Failing cases" in rendered
+        assert "broken-paper" in rendered
+
+    def test_partial_scores_keep_their_precision(self) -> None:
+        broken = MetadataCase(
+            id="half",
+            info={"/Author": "Ada Lovelace ; Nobody Here"},
+            page_text="Body.",
+            expected={"title": "", "authors": ["Ada Lovelace"], "venue": "", "year": 0},
+        )
+
+        assert "50%" in score_dataset([broken]).render()
 
 
 class TestEmptyDatasetIsAnError:

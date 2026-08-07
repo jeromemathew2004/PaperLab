@@ -18,8 +18,8 @@ benchmark offline, deterministic, and honest about the real input.
 **Scores are per field, and reported rather than averaged into one number.**
 Title, authors, venue and year fail independently and for unrelated reasons; a
 single accuracy figure would let a venue regression hide behind a title fix.
-Authors are scored by F1 over the name set rather than exact match, because
-missing one author of eight and inventing eight are not the same error.
+Authors yield three numbers rather than one, because recall ("did we find them")
+and precision ("did we invent any") have unrelated causes and unrelated fixes.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from core.parser.metadata import extract_metadata
 
 __all__ = [
     "DEFAULT_DATASET",
+    "REPORTED_METRICS",
     "SCORED_FIELDS",
     "BenchmarkReport",
     "FieldScore",
@@ -52,6 +53,28 @@ truth invalidates every score recorded against the old one, and a benchmark you
 cannot compare across time is not a benchmark."""
 
 SCORED_FIELDS = ("title", "authors", "venue", "year")
+"""The ground-truth keys every dataset record must supply."""
+
+REPORTED_METRICS = ("title", "author_precision", "author_recall", "author_f1", "venue", "year")
+"""What a report scores, which is not the same list.
+
+Authors yield three numbers from one ground-truth field, and they answer
+different questions: recall is "did we find the authors", precision is "did we
+invent any", and F1 is the single number to gate on. Reporting only F1 hides
+which of the two failed, and the fixes are unrelated -- a missed author is a
+layout the scanner does not recognise, an invented one is a rule that is too
+loose.
+"""
+
+_LABELS = {
+    "title": "Title Accuracy",
+    "author_precision": "Author Precision",
+    "author_recall": "Author Recall",
+    "author_f1": "Author F1",
+    "venue": "Venue Accuracy",
+    "year": "Year Accuracy",
+}
+_LEADER_WIDTH = 22
 
 _PUNCTUATION = re.compile(r"[^\w\s]", re.UNICODE)
 _WHITESPACE = re.compile(r"\s+")
@@ -86,12 +109,12 @@ class MetadataCase:
 
 @dataclass(frozen=True, slots=True)
 class FieldScore:
-    """How one field scored across the dataset."""
+    """How one metric scored across the dataset."""
 
     field: str
     score: float
-    """0.0-1.0. Exact (normalised) match for title, venue and year; mean F1 over
-    the author sets."""
+    """0.0-1.0, meaned over the cases. Exact (normalised) match for title, venue
+    and year; set precision, recall and F1 for the three author metrics."""
 
     failures: tuple[str, ...] = ()
     """Case ids that did not score a perfect 1.0, so a report names what to look
@@ -109,15 +132,34 @@ class BenchmarkReport:
         for entry in self.scores:
             if entry.field == field:
                 return entry.score
-        raise KeyError(f"{field!r} is not scored; expected one of {SCORED_FIELDS}.")
+        raise KeyError(f"{field!r} is not scored; expected one of {REPORTED_METRICS}.")
 
     def render(self) -> str:
-        """A table for a human, and for a test failure message."""
-        lines = [f"metadata extraction over {self.cases} case(s)"]
-        for entry in self.scores:
-            failed = f"  failing: {', '.join(entry.failures)}" if entry.failures else ""
-            lines.append(f"  {entry.field:<8} {entry.score:.2f}{failed}")
+        """The report, for a human and for a failing test's message.
+
+        Grouped so the three author numbers read together, and carrying the
+        corpus size: an accuracy is not interpretable without knowing how many
+        papers produced it, and 100% over two papers means "nothing regressed"
+        rather than "solved".
+        """
+        lines = ["Metadata Evaluation", ""]
+        for group in (("title",), ("author_precision", "author_recall", "author_f1"), ("venue",)):
+            lines.extend(self._row(metric) for metric in group)
+            lines.append("")
+        lines.append(self._row("year"))
+        lines.append("")
+        lines.append(_leader("Corpus Size", f"{self.cases} paper{'s' if self.cases != 1 else ''}"))
+
+        failing = [entry for entry in self.scores if entry.failures]
+        if failing:
+            lines.append("")
+            lines.append("Failing cases")
+            for entry in failing:
+                lines.append(f"  {_LABELS[entry.field]}: {', '.join(entry.failures)}")
         return "\n".join(lines)
+
+    def _row(self, metric: str) -> str:
+        return _leader(_LABELS[metric], _percent(self.score_for(metric)))
 
 
 def load_dataset(path: Path | None = None) -> tuple[MetadataCase, ...]:
@@ -147,31 +189,46 @@ def load_dataset(path: Path | None = None) -> tuple[MetadataCase, ...]:
 
 
 def score_case(case: MetadataCase) -> dict[str, float]:
-    """Score one paper, field by field."""
+    """Score one paper, metric by metric."""
     extracted = case.extracted()
+    precision, recall, f1 = _score_names(extracted.authors, case.expected.get("authors", []))
     return {
         "title": _score_text(extracted.title, case.expected.get("title")),
-        "authors": _score_names(extracted.authors, case.expected.get("authors", [])),
+        "author_precision": precision,
+        "author_recall": recall,
+        "author_f1": f1,
         "venue": _score_text(extracted.venue, case.expected.get("venue")),
         "year": float(extracted.year == case.expected.get("year")),
     }
 
 
 def score_dataset(cases: Sequence[MetadataCase]) -> BenchmarkReport:
-    """Score every case and aggregate per field."""
+    """Score every case and aggregate per metric."""
     per_case = [(case.id, score_case(case)) for case in cases]
     scores = []
-    for field in SCORED_FIELDS:
-        values = [scored[field] for _, scored in per_case]
-        failures = tuple(case_id for case_id, scored in per_case if scored[field] < 1.0)
+    for metric in REPORTED_METRICS:
+        values = [scored[metric] for _, scored in per_case]
+        failures = tuple(case_id for case_id, scored in per_case if scored[metric] < 1.0)
         scores.append(
             FieldScore(
-                field=field,
+                field=metric,
                 score=sum(values) / len(values) if values else 0.0,
                 failures=failures,
             )
         )
     return BenchmarkReport(cases=len(per_case), scores=tuple(scores))
+
+
+def _leader(label: str, value: str) -> str:
+    """``Title Accuracy........100%`` -- label, dot leader, value."""
+    return f"{label}{'.' * max(1, _LEADER_WIDTH - len(label))}{value}"
+
+
+def _percent(value: float) -> str:
+    """A percentage without trailing noise: ``100%``, ``87.5%``."""
+    percentage = value * 100
+    rendered = f"{percentage:.1f}".removesuffix(".0")
+    return f"{rendered}%"
 
 
 def _score_text(extracted: str | None, expected: str | None) -> float:
@@ -183,22 +240,29 @@ def _score_text(extracted: str | None, expected: str | None) -> float:
     return float(_normalize(extracted) == _normalize(expected))
 
 
-def _score_names(extracted: Sequence[str], expected: Sequence[str]) -> float:
-    """F1 over the normalised name sets.
+def _score_names(extracted: Sequence[str], expected: Sequence[str]) -> tuple[float, float, float]:
+    """Precision, recall and F1 over the normalised name sets.
 
     Set-based rather than ordered: extraction reads a two-column author block in
     layout order, which is not always the printed order, and penalising that
     would measure column order rather than whether the authors were found.
+
+    All three are returned because they fail for unrelated reasons and have
+    unrelated fixes: low recall is a layout the scanner does not recognise, low
+    precision is a rule loose enough to admit an affiliation.
     """
-    if not expected:
-        return float(not extracted)
     found = {_normalize(name) for name in extracted if name.strip()}
     wanted = {_normalize(name) for name in expected}
+    if not wanted:
+        # Nothing to find. Finding nothing is exactly right; finding anything is
+        # entirely false positives.
+        perfect = float(not found)
+        return perfect, perfect, perfect
     if not found:
-        return 0.0
+        return 0.0, 0.0, 0.0
     overlap = len(found & wanted)
     if not overlap:
-        return 0.0
+        return 0.0, 0.0, 0.0
     precision = overlap / len(found)
     recall = overlap / len(wanted)
-    return 2 * precision * recall / (precision + recall)
+    return precision, recall, 2 * precision * recall / (precision + recall)
