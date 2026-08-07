@@ -55,6 +55,37 @@ _NON_TITLE_LINE = re.compile(
 )
 _AUTHOR_TOKEN = re.compile(r"^[A-Z][A-Za-z'`\-\.]*$")
 
+# Front-matter that is printed *above* the title: publisher permission notices,
+# proceedings headers, copyright lines, arXiv stamps. Skipped rather than treated
+# as the end of the title -- see _title_from_text.
+_PREAMBLE_LINE = re.compile(
+    r"\b(?:proceedings of|conference on|workshop on|symposium|journal of|"
+    r"transactions on|copyright|all rights reserved|association for|"
+    r"grants permission|provided proper attribution|licensed under|"
+    r"creative commons|arxiv:|preprint|to appear in|accepted (?:at|to)|"
+    r"submitted to|published in)\b|©|c⃝",
+    re.IGNORECASE,
+)
+_PAGE_NUMBER_LINE = re.compile(r"^\d{1,5}$")
+_FOOTNOTE_MARKER = re.compile(r"[*∗†‡§¶]|\d+$")
+
+# Lines that state where the work was published, as opposed to merely containing
+# a year. Ordered preference over an arXiv stamp: see _year.
+_VENUE_LINE = re.compile(
+    r"\b(?:proceedings of|conference on|workshop on|symposium|journal of|"
+    r"transactions on|copyright|association for|in press|to appear in|"
+    r"accepted (?:at|to)|published in)\b|©|c⃝",
+    re.IGNORECASE,
+)
+_ARXIV_LINE = re.compile(r"\barxiv:", re.IGNORECASE)
+
+_TITLE_SCAN_WINDOW = 20
+"""Lines of page one inspected while looking for the title.
+
+Wider than the title itself can be, because front matter is skipped rather than
+stopped at, and a permission notice can run to three lines before the title.
+"""
+
 
 def _clean(value: object) -> str | None:
     """Normalize a PDF info-dictionary value to a non-empty stripped string."""
@@ -96,17 +127,31 @@ def _title_from_text(pages: Sequence[Page]) -> str | None:
     Takes the first substantive line and any immediate continuation lines, which
     is how multi-line titles are laid out, stopping at anything that looks like
     an author list, affiliation, or e-mail.
+
+    **Front matter is skipped, not stopped at.** A line that cannot be a title is
+    two different things depending on whether the title has started: before it,
+    the line is a publisher banner or proceedings header printed *above* the
+    title; after it, the line is the author block. Treating the first kind as the
+    second is what made an untitled paper of one carrying a three-line permission
+    notice — the scan broke on line one and collected nothing.
     """
     if not pages:
         return None
     lines = [line.strip() for line in pages[0].text.splitlines()]
     parts: list[str] = []
-    for line in lines[: _TITLE_SCAN_LINES * 3]:
+    for line in lines[:_TITLE_SCAN_WINDOW]:
         if not line:
             if parts:
                 break
             continue
-        if _NON_TITLE_LINE.search(line) or _looks_like_authors(line):
+        if not parts:
+            if _is_front_matter(line):
+                continue
+        elif (
+            _NON_TITLE_LINE.search(line)
+            or _looks_like_authors(line)
+            or _looks_like_single_author(line)
+        ):
             break
         parts.append(line)
         if len(parts) >= _TITLE_SCAN_LINES or len(" ".join(parts)) > _MAX_TITLE_CHARS:
@@ -117,6 +162,38 @@ def _title_from_text(pages: Sequence[Page]) -> str | None:
     if len(title) < _MIN_TITLE_CHARS:
         return None
     return title[:_MAX_TITLE_CHARS]
+
+
+def _is_front_matter(line: str) -> bool:
+    """Whether a line printed before the title is part of the front matter.
+
+    Four shapes, all observed on real papers: a publisher or proceedings notice,
+    a bare page number, an affiliation or e-mail, and the continuation of a
+    sentence begun by one of those — which is why a lowercase opening counts. A
+    title effectively never begins mid-sentence, and the permission notices that
+    prompted this run to three lines of which only the first names a publisher.
+    """
+    return bool(
+        _PREAMBLE_LINE.search(line)
+        or _PAGE_NUMBER_LINE.match(line)
+        or _NON_TITLE_LINE.search(line)
+        or line[:1].islower()
+    )
+
+
+def _looks_like_single_author(line: str) -> bool:
+    """Whether a line is one author's name carrying a footnote marker.
+
+    Papers that set one author per line — ``Ashish Vaswani*`` — defeat
+    :func:`_looks_like_authors`, which needs two names on a line to be sure. The
+    marker is what makes a single name safe to recognise: it separates an author
+    from a two-word title continuation such as ``Language Understanding``, which
+    carries none.
+    """
+    if not _FOOTNOTE_MARKER.search(line):
+        return False
+    tokens = _FOOTNOTE_MARKER.sub("", line).split()
+    return 1 < len(tokens) <= 4 and all(_AUTHOR_TOKEN.match(token) for token in tokens)
 
 
 def _looks_like_authors(line: str) -> bool:
@@ -188,12 +265,33 @@ def _keywords(info: Mapping[str, str], pages: Sequence[Page]) -> tuple[str, ...]
 
 
 def _year(info: Mapping[str, str], pages: Sequence[Page]) -> int | None:
+    """The paper's publication year, from a line that actually claims to state one.
+
+    **Only lines carrying a publication marker are read**, in preference order.
+    Taking the first year anywhere on page one — which this did — reads whichever
+    number is printed highest, and on a real paper that is a citation or a dataset
+    name long before it is the publication: the Transformer paper was dated 2014
+    because ``WMT 2014`` appears in its abstract, thirty lines above the ``NIPS
+    2017`` in its footer.
+
+    A venue or copyright line is trusted over an arXiv stamp because the stamp
+    dates *that upload*, not the work: the same paper's current arXiv line reads
+    ``2 Aug 2023`` for its seventh revision.
+
+    Returns ``None`` rather than guessing, on the module's standing principle
+    that a wrong value is worse than a missing one — a year is part of the
+    citation string and of any benchmark record built from it.
+    """
     upper_bound = datetime.now(UTC).year + 1
-    if pages:
-        for candidate in _YEAR.findall(pages[0].text):
-            value = int(candidate)
-            if 1900 <= value <= upper_bound:
-                return value
+    lines = pages[0].text.splitlines() if pages else []
+    for marker in (_VENUE_LINE, _ARXIV_LINE):
+        for line in lines:
+            if not marker.search(line):
+                continue
+            for candidate in _YEAR.findall(line):
+                value = int(candidate)
+                if 1900 <= value <= upper_bound:
+                    return value
     # /CreationDate is the file's creation, not the paper's publication, so it is
     # only a fallback: "D:20240115120000+05'00'".
     created = info.get("creationdate") or info.get("moddate")

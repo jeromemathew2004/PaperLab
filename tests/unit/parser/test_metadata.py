@@ -180,6 +180,97 @@ class TestYear:
         assert extract_metadata(None, [page("No dates at all.")]).year is None
 
 
+class TestRealFrontMatter:
+    """Regressions from two papers in the corpus, transcribed from their page one.
+
+    Both defects reached user-facing output: a comparison referred to "the
+    untitled 2014 paper", meaning the 2017 Transformer paper. Synthetic fixtures
+    had missed both, because the shapes that break the heuristics are exactly the
+    publisher furniture nobody thinks to invent.
+    """
+
+    TRANSFORMER = (
+        "Provided proper attribution is provided, Google hereby grants permission to\n"
+        "reproduce the tables and figures in this paper solely for use in journalistic or\n"
+        "scholarly works.\n"
+        "Attention Is All You Need\n"
+        "Ashish Vaswani∗\n"
+        "Google Brain\n"
+        "avaswani@google.com\n"
+        "Noam Shazeer∗\n"
+        "Google Brain\n"
+        "noam@google.com\n"
+        "Abstract\n"
+        "The dominant sequence transduction models are based on complex recurrent or "
+        "convolutional neural networks.\n"
+        "Our model achieves 28.4 BLEU on the WMT 2014 English-to-German task.\n"
+        "31st Conference on Neural Information Processing Systems (NIPS 2017), "
+        "Long Beach, CA, USA.\n"
+        "arXiv:1706.03762v7  [cs.CL]  2 Aug 2023"
+    )
+
+    BERT = (
+        "Proceedings of NAACL-HLT 2019, pages 4171–4186\n"
+        "Minneapolis, Minnesota, June 2 - June 7, 2019. c⃝2019 Association for "
+        "Computational Linguistics\n"
+        "4171\n"
+        "BERT: Pre-training of Deep Bidirectional Transformers for\n"
+        "Language Understanding\n"
+        "Jacob Devlin, Ming-Wei Chang, Kenton Lee, Kristina Toutanova\n"
+        "Google AI Language\n"
+        "{jacobdevlin,mingweichang,kentonl,kristout}@google.com"
+    )
+
+    def test_a_permission_notice_does_not_hide_the_title(self) -> None:
+        """Three lines of publisher boilerplate sit above this title, and only the
+        first names a publisher — the scan used to stop on it and collect nothing."""
+        assert extract_metadata(None, [page(self.TRANSFORMER)]).title == "Attention Is All You Need"
+
+    def test_a_proceedings_header_does_not_hide_the_title(self) -> None:
+        """Header, copyright line and a bare page number, then the real title."""
+        metadata = extract_metadata(None, [page(self.BERT)])
+
+        assert metadata.title == (
+            "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+        )
+
+    def test_the_title_stops_at_a_footnote_marked_author(self) -> None:
+        """One author per line defeats the two-names-on-a-line rule; the marker
+        is what makes a single name safe to recognise."""
+        title = extract_metadata(None, [page(self.TRANSFORMER)]).title
+
+        assert title is not None
+        assert "Vaswani" not in title
+
+    def test_a_two_word_title_continuation_is_not_read_as_an_author(self) -> None:
+        """'Language Understanding' is name-shaped but carries no marker."""
+        title = extract_metadata(None, [page(self.BERT)]).title
+
+        assert title is not None
+        assert title.endswith("Language Understanding")
+
+    def test_a_dataset_year_in_the_abstract_is_not_the_publication_year(self) -> None:
+        """'WMT 2014' appears thirty lines above 'NIPS 2017'. Reading the first
+        year on the page is how this paper came to be dated 2014."""
+        assert extract_metadata(None, [page(self.TRANSFORMER)]).year == 2017
+
+    def test_a_venue_line_beats_the_arxiv_stamp(self) -> None:
+        """The stamp dates this upload — revision seven, in 2023 — not the work."""
+        assert extract_metadata(None, [page(self.TRANSFORMER)]).year != 2023
+
+    def test_the_proceedings_year_is_read(self) -> None:
+        assert extract_metadata(None, [page(self.BERT)]).year == 2019
+
+    def test_a_citation_year_is_never_taken(self) -> None:
+        """Reference years litter page one and are never the publication year."""
+        body = (
+            "Some Paper Title Goes Here\n"
+            "Following work by Bahdanau et al. (2014) and Peters et al. (2018), we...\n"
+        )
+
+        assert extract_metadata(None, [page(body)]).year is None
+
+
 class TestDoi:
     def test_extracts_a_doi_from_page_text(self) -> None:
         assert extract_metadata(None, [page(TITLE_BLOCK)]).doi == "10.48550/arXiv.1706.03762"
