@@ -183,6 +183,13 @@ class PdfLoader(DocumentLoader):
         failing the whole document -- one malformed page in a 20-page paper
         should not lose the other 19. A document that is broken throughout is
         still caught by the total-character check in :meth:`load`.
+
+        **NUL bytes are removed here**, at the one edge PDF text enters through.
+        Some encodings leave them in the text layer, and PostgreSQL rejects them
+        in a text column outright -- two papers failed to index with
+        ``psycopg.DataError`` after parsing and chunking perfectly well, which
+        spends the whole embedding pass before failing. Stripping them at the
+        source keeps every downstream consumer from needing to know.
         """
         pages: list[Page] = []
         for index, page in enumerate(reader.pages, start=1):
@@ -190,5 +197,5 @@ class PdfLoader(DocumentLoader):
                 text = page.extract_text() or ""
             except Exception:  # noqa: BLE001 - pypdf raises assorted types per page
                 text = ""
-            pages.append(Page(number=index, text=text))
+            pages.append(Page(number=index, text=text.replace("\x00", "")))
         return tuple(pages)

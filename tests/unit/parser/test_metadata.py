@@ -466,6 +466,19 @@ class TestAuthorBlocks:
             "Nick Ryder",
         )
 
+    def test_an_unusual_marker_still_delimits_a_name(self) -> None:
+        """A marker the set does not know makes the name not a name, so the line
+        fails the author test and becomes title text — costing two authors and
+        lengthening the title by both."""
+        block = (
+            "A Paper\n"
+            "Patrick Lewis†‡, Ethan Perez⋆,\n"
+            "†Facebook AI Research;‡University College London\n"
+            "Abstract"
+        )
+
+        assert extract_metadata(None, [page(block)]).authors == ("Patrick Lewis", "Ethan Perez")
+
     def test_a_marker_is_not_part_of_a_comma_separated_name(self) -> None:
         block = "A Paper\nSewon Min†, Danqi Chen‡, Wen-tau Yih\nUniversity of Washington\nAbstract"
 

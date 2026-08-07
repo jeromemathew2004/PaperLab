@@ -208,6 +208,23 @@ class TestResilience:
         assert document.pages[1].text == ""
         assert "Attention Is All You Need" in document.pages[0].text
 
+    def test_nul_bytes_are_stripped_from_page_text(
+        self, loader: PdfLoader, paper_pdf: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Some text layers contain them and PostgreSQL rejects them outright.
+        Two real papers parsed and chunked cleanly, then failed to index with
+        psycopg.DataError — after the whole embedding pass had been spent."""
+        import pypdf
+
+        body = "Clean text. " * 20
+        monkeypatch.setattr(
+            pypdf.PageObject, "extract_text", lambda self: body.replace("Clean", "Cle\x00an")
+        )
+        document = loader.load(paper_pdf)
+
+        assert all("\x00" not in page.text for page in document.pages)
+        assert document.pages[0].text == body
+
 
 class TestConstructorValidation:
     @pytest.mark.parametrize(

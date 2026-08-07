@@ -81,8 +81,17 @@ _PREAMBLE_LINE = re.compile(
     re.IGNORECASE,
 )
 _PAGE_NUMBER_LINE = re.compile(r"^\d{1,5}$")
-_FOOTNOTE_MARKER = re.compile(r"[*∗†‡§¶]|\d+$")
-_MARKER_CHARS = re.compile(r"[*∗†‡§¶]")
+_MARKER_SET = "*∗⋆★†‡§¶‖∥♦"
+"""Characters papers hang author footnotes on.
+
+Wider than the typographic conventions suggest because a missing one is not a
+cosmetic flaw: an unrecognised ``⋆`` made ``Ethan Perez⋆`` not a name, so a
+two-author line counted one, failed the author test, and was read as title text
+— which cost that paper its first two authors *and* appended them to its title.
+"""
+
+_FOOTNOTE_MARKER = re.compile(rf"[{re.escape(_MARKER_SET)}]|\d+$")
+_MARKER_CHARS = re.compile(rf"[{re.escape(_MARKER_SET)}]")
 """The marker characters alone, for *splitting* a line on them.
 
 ``_FOOTNOTE_MARKER`` also matches trailing digits, which is right for cleaning a

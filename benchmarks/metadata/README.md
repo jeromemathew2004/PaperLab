@@ -32,9 +32,11 @@ carries exactly what `extract_metadata()` consumes:
 | `notes` | which traps this paper exercises |
 
 That makes the benchmark offline, deterministic, and honest about the real input.
-Keeping `info` matters: one paper here has an **empty** information dictionary
-and is extracted entirely from text, while the other supplies its title through
-it. A dataset recording only page text would measure a fiction for the second.
+Keeping `info` matters and is not a formality: seven of these papers have an
+empty or absent information dictionary and are read entirely from text, two
+supply their title and authors through it, and one supplies a title that is a
+filename and an author that is a login name. A dataset recording only page text
+would measure a fiction for three of the ten.
 
 ## Running it
 
@@ -59,11 +61,13 @@ Venue Accuracy........100%
 
 Year Accuracy.........100%
 
-Corpus Size...........2 papers
+Corpus Size...........10 papers
 ```
 
-The corpus size is part of the report on purpose: 100% over two papers means
-"nothing regressed", not "extraction is solved".
+The corpus size is part of the report on purpose, and it is why the gate is worth
+anything: the same 100% over the *first* two papers meant only "nothing
+regressed", and adding seven papers that were failing dropped it to 56% author F1
+before the fixes landed.
 
 ## Scoring
 
@@ -88,8 +92,9 @@ extracted correctly by finding none.
 Not whichever one is to hand. [`../corpus-coverage.md`](../corpus-coverage.md)
 surveys every PDF in `datasets/papers/` against the layouts and metadata patterns
 already covered, and ranks the additions by what each one newly exercises. It
-also records the measured state that motivates the next batch: extraction is
-fully correct on **2 of 17** papers, and those two are the two already in here.
+also records what each remaining paper is blocked on: the five that are not in
+here fail on a damaged text layer rather than on extraction logic, so a record
+for one would turn the gate red permanently and gate nothing.
 
 ## Adding a paper
 
@@ -108,8 +113,10 @@ fully correct on **2 of 17** papers, and those two are the two already in here.
    running the extractor — ground truth copied from current output measures
    nothing.
 4. Add a `notes` line naming what the paper is hard about.
-5. Run `uv run pytest tests/unit/evaluation/` and raise the floors in
-   `tests/unit/evaluation/test_metadata_benchmark.py` if accuracy improved.
+5. Run `uv run pytest tests/unit/evaluation/`. Raise the floors in
+   `tests/unit/evaluation/test_metadata_benchmark.py` if accuracy improved, and
+   raise `MIN_CASES` — it exists so the corpus cannot shrink back, since deleting
+   the paper that fails is the other way to make a gate green.
 
 ## Versioning
 

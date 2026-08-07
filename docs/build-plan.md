@@ -780,12 +780,36 @@ deliberately not done to the user's data, and the first concrete argument for
 building `POST /v1/papers/{id}/reindex` (which should refresh metadata, chunks,
 embeddings and Chroma entries atomically).
 
-**Next up:** Days 20-21 — evaluation metrics against the labelled set. Two
-things should land alongside them, both argued in
-`benchmarks/corpus-coverage.md`: index the 12-paper NLP/IR cluster and relabel
-(the retrieval set covers 2 papers today), and transcribe the ranked metadata
-cases so the parser defects that survey found are gated rather than merely
-recorded.
+**The ranked metadata cases are transcribed and the defects are fixed.** Seven
+papers from the coverage report went into `benchmarks/metadata/v1.json`, taking
+the gate from 100% over 2 papers to Title 77.8%, Author F1 56.4%, Venue 66.7%,
+Year 66.7% over 9 — the number the gate would have shown all along had it
+contained the papers extraction was failing. All seven defects are fixed, an
+eighth surfaced during the fixing (an unrecognised `⋆` made a name not a name,
+so a two-author line was read as title text), and the gate is 100% over **10
+papers**. A `MIN_CASES` guard now fails if the corpus shrinks, since deleting the
+failing paper is the other route to a green gate.
+
+Ground truth follows a policy worth stating: **it is what the document states**,
+not what a bibliography knows. A paper printing only an arXiv stamp has that
+stamp's date as its year.
+
+**All 17 PDFs are indexed** — 17 papers, 1442 chunks. Ingesting the fifteen found
+a defect no parser benchmark could: two papers failed outright with
+`psycopg.DataError` because their text layer carries NUL bytes, which PostgreSQL
+rejects in a text column — after parsing, chunking and embedding had all
+succeeded. Stripped in `PdfLoader` now, at the one edge PDF text enters through.
+
+⚠️ **The two papers indexed first still carry pre-fix metadata** — Attention's
+row has no title and the year 2014. Ingestion short-circuits on checksum, so
+refreshing them is a delete and re-ingest, which is safe for the retrieval labels
+(chunk ids are deterministic) but is the user's call.
+
+**Next up:** Days 20-21 — evaluation metrics against the labelled set.
+`benchmarks/retrieval/v1.json` should be relabelled over the full corpus first:
+its queries come from the 2 papers indexed at the time, and fifteen papers of
+distractors are now retrievable. That is a long job rather than a hard one —
+grading is one call per pooled candidate on the heavy tier.
 
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —

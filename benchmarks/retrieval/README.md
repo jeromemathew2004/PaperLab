@@ -10,11 +10,16 @@ retrieval without ground truth is worse than absent — it produces numbers.
 
 `rag benchmark generate` does three things per query:
 
-1. **Write a question** from a passage, on the heavy provider. The passage must
-   contain a specific checkable fact, or the passage is skipped.
+1. **Write a question** from a passage. The passage must contain a specific
+   checkable fact, or the passage is skipped.
 2. **Pool candidates** — every retrieval strategy, at depth `--candidate-k`.
-3. **Grade each candidate** 0–2 against the question, on the light (local)
-   provider.
+3. **Grade each candidate** 0–2 against the question.
+
+Both calls go to the **heavy** provider. Grading looks like the cheap constrained
+judgement ADR-0011 put on the local tier, and it is not: run that way, the
+hand-validated sample was wrong on three of three queries. Inside the retrieval
+loop a wrong grade costs one rewrite; here it *is* the ground truth every future
+score is measured against.
 
 Grades are 0 (not relevant), 1 (genuinely useful context), 2 (directly answers).
 Three levels rather than five, because nobody applies a 5-point relevance scale
@@ -90,11 +95,13 @@ dataset for what it currently covers; a set built over fewer papers measures
 retrieval *within* a paper more than *across* a corpus, and its absolute numbers
 should be read with that in mind.
 
-`datasets/papers/` holds 17 PDFs, of which **only 2 are indexed**, so that is
-what this set covers today. [`../corpus-coverage.md`](../corpus-coverage.md)
-identifies the 12-paper NLP/IR cluster among them as the set worth indexing:
-clustered enough that cross-paper questions have honest answers, where questions
-spanning MapReduce and SELF-RAG do not.
+`datasets/papers/` holds 17 PDFs and **all 17 are now indexed** (1442 chunks).
+This set was labelled when two of them were, so every query comes from those two
+while fifteen papers' worth of distractors are now retrievable. The labels stay
+valid — a label is a `(query, chunk)` judgement and chunk ids are stable — but
+**relabelling over the full corpus is the next step**, and it is a long job:
+grading is one call per pooled candidate on the heavy tier, so 17 papers is on
+the order of 1500 calls and wants batching against a free tier's daily quota.
 
 ## Versioning
 

@@ -38,7 +38,7 @@ FLOORS = {
     "year": 1.0,
 }
 
-MIN_CASES = 9
+MIN_CASES = 10
 """The corpus this gate was measured over. Ratchets up with the dataset, for the
 reason in ``test_the_corpus_does_not_shrink``."""
 

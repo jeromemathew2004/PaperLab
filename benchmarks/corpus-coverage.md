@@ -18,14 +18,21 @@ uv run python -c "import pypdf,json;from pathlib import Path;from core.parser.lo
 
 ## The headline
 
-**Extraction is fully correct on exactly 2 of 17 papers — and those 2 are the
-two already in the metadata benchmark.** The benchmark reads 100% across every
-field because it contains precisely the papers the parser handles. Six more are
-partly right, and nine have two or more fields wrong.
+**When this report was first written, extraction was fully correct on exactly 2
+of 17 papers — and those 2 were the two in the metadata benchmark.** It read 100%
+across every field because it contained precisely the papers the parser handled.
+Six more were partly right and nine had two or more fields wrong.
 
-That is not an argument against the benchmark; it is the benchmark's own
-`Corpus Size...........2 papers` line doing its job. It is an argument for
-choosing the next records from the failures.
+Seven of the failures were then transcribed as benchmark records, which took the
+gate to Title 77.8%, Author F1 56.4%, Venue 66.7%, Year 66.7%. Every defect they
+exposed is fixed; an eighth paper was added when the fixes surfaced one more; and
+the gate is back to 100% — this time over **10 papers containing the layouts that
+were failing**.
+
+**Extraction is now fully correct on 10 of 17.** The remaining seven fail for one
+reason: their text layer is already damaged when extraction receives it. That is
+repair work rather than better heuristics, and it is listed under *Deferred*
+below rather than being quietly absent.
 
 ## The corpus
 
@@ -35,23 +42,23 @@ publication of record in brackets.
 
 | Paper | Venue on page 1 | Publisher of record | Year | Domain | Authors | Metadata source | Extraction today |
 |---|---|---|---|---|---|---|---|
-| Attention Is All You Need | 31st Conference on NIPS 2017 | NeurIPS / Curran | 2017 | NLP — architectures | 8 | page text | ✅ all four |
-| BERT | Proceedings of NAACL-HLT 2019 | ACL | 2019 | NLP — pretraining | 4 | info dict | ✅ all four |
-| Bigtable | To appear in OSDI 2006 | USENIX | 2006 | Distributed systems | 9 | page text (no info dict) | ⚠️ 5/9 authors, venue keeps page number |
-| Chain-of-Thought | 36th Conference on NeurIPS 2022 | NeurIPS | 2022 | NLP — prompting | 9 | page text | ❌ title swallows authors, 0 authors |
-| ColBERT | ACM SIGIR 2020 footer + DOI | ACM | 2020 | IR — late interaction | 2 | info dict | ⚠️ venue malformed |
-| Deep Residual Learning | *none* [CVPR 2016] | IEEE | 2016 | CV — architectures | 4 | info dict | ⚠️ venue + year in `/Subject`, both missed |
-| Dense Passage Retrieval | *none*, arXiv stamp [EMNLP 2020] | ACL | 2020 | IR — dense retrieval | 8 | page text | ❌ year 2004, title swallows authors, 4/8 |
-| Dynamo | Copyright 2007 ACM … ISBN | ACM | 2007 | Distributed systems | 9 | **junk info dict** | ❌ authors = `Rose`, venue is an ISBN line |
-| FlashAttention | *none*, arXiv stamp [NeurIPS 2022] | NeurIPS | 2022 | ML systems | 5 | page text | ⚠️ affiliation letters glued to surnames |
-| GPT-3 | *none*, arXiv stamp [NeurIPS 2020] | NeurIPS | 2020 | NLP — LLMs | **31** | page text | ❌ year 2005, title swallows authors, 0 authors |
-| ImageNet (AlexNet) | *none* [NIPS 2012] | NeurIPS / Curran | 2012 | CV — classification | 3 | **rich non-standard info dict** | ❌ year 2014 (file's `/ModDate`) |
-| LoRA | *none*, arXiv stamp [ICLR 2022] | ICLR | 2021 | NLP — PEFT | 8 | page text | ❌ small-caps title mangled, 0 authors |
-| MapReduce | To appear in OSDI 2004 | USENIX | 2004 | Distributed systems | 2 | page text (no info dict) | ⚠️ ligature loss in title, venue keeps page number |
-| Mistral 7B | *none*, arXiv stamp | arXiv preprint | 2023 | NLP — LLMs | **18** | page text | ⚠️ 4/18 authors |
-| QLoRA | *none*, arXiv stamp [NeurIPS 2023] | NeurIPS | 2023 | NLP — PEFT | 4 | page text | ❌ title swallows authors, 0 authors |
-| RAG | *none*, arXiv stamp [NeurIPS 2020] | NeurIPS | 2020 | IR — RAG | 12 | page text | ❌ year 2005, title swallows authors, 0 authors |
-| SELF-RAG | `Preprint.` banner [ICLR 2024] | ICLR | 2023 | IR — RAG | 5 | page text | ❌ small-caps title mangled, 0 authors |
+| Attention Is All You Need | 31st Conference on NIPS 2017 | NeurIPS / Curran | 2017 | NLP — architectures | 8 | page text | ✅ in the benchmark |
+| BERT | Proceedings of NAACL-HLT 2019 | ACL | 2019 | NLP — pretraining | 4 | info dict | ✅ in the benchmark |
+| Bigtable | To appear in OSDI 2006 | USENIX | 2006 | Distributed systems | 9 | page text (no info dict) | ✅ fixed, in the benchmark |
+| Chain-of-Thought | 36th Conference on NeurIPS 2022 | NeurIPS | 2022 | NLP — prompting | 9 | page text | ✅ fixed, in the benchmark |
+| ColBERT | ACM SIGIR 2020 footer + DOI | ACM | 2020 | IR — late interaction | 2 | info dict | ⚠️ venue wraps an ACM reference block |
+| Deep Residual Learning | *none* [CVPR 2016] | IEEE | 2016 | CV — architectures | 4 | info dict | ✅ fixed, in the benchmark |
+| Dense Passage Retrieval | *none*, arXiv stamp [EMNLP 2020] | ACL | 2020 | IR — dense retrieval | 8 | page text | ⚠️ a surname carries a combining-mark artifact |
+| Dynamo | Copyright 2007 ACM … ISBN | ACM | 2007 | Distributed systems | 9 | **junk info dict** | ✅ fixed, in the benchmark |
+| FlashAttention | *none*, arXiv stamp [NeurIPS 2022] | NeurIPS | 2022 | ML systems | 5 | page text | ⚠️ markers degraded to letters, glued to surnames |
+| GPT-3 | *none*, arXiv stamp [NeurIPS 2020] | NeurIPS | 2020 | NLP — LLMs | **31** | page text | ✅ fixed, in the benchmark |
+| ImageNet (AlexNet) | *none* [NIPS 2012] | NeurIPS / Curran | 2012 | CV — classification | 3 | **rich non-standard info dict** | ✅ fixed, in the benchmark |
+| LoRA | *none*, arXiv stamp [ICLR 2022] | ICLR | 2021 | NLP — PEFT | 8 | page text | ❌ small-caps title with a hyphenated break |
+| MapReduce | To appear in OSDI 2004 | USENIX | 2004 | Distributed systems | 2 | page text (no info dict) | ⚠️ ligature dropped from the title |
+| Mistral 7B | *none*, arXiv stamp | arXiv preprint | 2023 | NLP — LLMs | **18** | page text | ✅ fixed, in the benchmark |
+| QLoRA | *none*, arXiv stamp [NeurIPS 2023] | NeurIPS | 2023 | NLP — PEFT | 4 | page text | ❌ small-caps title; 3 of 4 authors |
+| RAG | *none*, arXiv stamp [NeurIPS 2020] | NeurIPS | 2020 | IR — RAG | 12 | page text | ✅ fixed, in the benchmark |
+| SELF-RAG | `Preprint.` banner [ICLR 2024] | ICLR | 2023 | IR — RAG | 5 | page text | ❌ small-caps title |
 
 ## Coverage by dimension
 
@@ -86,8 +93,8 @@ heuristic is weakest on.
 
 **Metadata source.** 12 papers have an empty or absent information dictionary and
 are read entirely from page text; 4 have a usable `/Title` and `/Author`; 1
-(Dynamo) has a dictionary carrying *wrong* values. The benchmark currently holds
-one page-text case and one info-dict case, and **no junk-info case**.
+(Dynamo) has a dictionary carrying *wrong* values. The benchmark now holds seven
+page-text cases, two info-dict cases, and the junk-info case.
 
 ## Parsing challenges, and who covers them
 
@@ -97,32 +104,35 @@ one page-text case and one info-dict case, and **no junk-info case**.
 | Proceedings header + bare page number above the title | BERT | ✅ |
 | Info dict carries title and authors | BERT, ColBERT, ResNet, ImageNet | ✅ (BERT) |
 | One author per line, footnote markers | Attention | ✅ |
-| One author per line, **no** markers | ImageNet | ❌ |
+| One author per line, **no** markers | ImageNet | ✅ |
 | Non-ASCII author names | Attention (Łukasz), RAG (Küttler), Mistral (Lélio, Timothée) | ✅ (Attention) |
-| Authors space-separated, no commas | Chain-of-Thought, GPT-3, LoRA, QLoRA, ResNet | ❌ |
-| Author block spanning several lines | Bigtable, Dynamo, Mistral, RAG, DPR, GPT-3 | ❌ |
-| Block ending `and Werner Vogels` | Dynamo | ❌ |
-| Superscript affiliation markers glued to surnames | FlashAttention, DPR | ❌ |
-| **Junk `/Title`** (`Microsoft Word - …`) | Dynamo | ❌ (rejection works) |
-| **Junk `/Author`** (`Rose`) | Dynamo | ❌ (**not** handled) |
-| Non-standard info keys (`/Published`, `/Book`, `/Editors`) | ImageNet | ❌ |
-| Venue and year only in `/Subject` | ResNet | ❌ |
-| No info dictionary at all | Bigtable, MapReduce | ❌ |
-| Small-caps title with inserted spaces | LoRA, QLoRA, SELF-RAG | ❌ |
-| Hyphenated line break inside the title | LoRA | ❌ |
-| Ligature corruption in the text layer | ColBERT (`Kha/t_tab`), MapReduce (`Simplied`) | ❌ |
-| arXiv stamp and no venue line | 9 papers | ❌ |
-| `To appear in …` venue with trailing page number | Bigtable, MapReduce | ❌ |
-| Venue line that is a copyright/ISBN string | Dynamo | ❌ |
-| DOI on page one | ColBERT | ❌ |
-| Word-produced PDF | Dynamo | ❌ |
+| Authors space-separated, no commas | Chain-of-Thought, GPT-3, LoRA, QLoRA, ResNet | ✅ |
+| Author block spanning several lines | Bigtable, Dynamo, Mistral, RAG, DPR, GPT-3 | ✅ |
+| Block ending `and Werner Vogels` | Dynamo | ✅ |
+| Marker characters inside names | RAG (`⋆`), DPR (`‡`) | ✅ |
+| Markers *degraded to letters* and glued on | FlashAttention (`Tri Daoy`) | ❌ deferred |
+| **Junk `/Title`** (`Microsoft Word - …`) | Dynamo | ✅ |
+| **Junk `/Author`** (`Rose`) | Dynamo | ✅ |
+| Non-standard info keys (`/Published`, `/Book`, `/Editors`) | ImageNet | ✅ |
+| Venue and year only in `/Subject` | ResNet | ✅ |
+| No info dictionary at all | Bigtable, MapReduce | ✅ (Bigtable) |
+| Small-caps title with inserted spaces | LoRA, QLoRA, SELF-RAG | ❌ deferred |
+| Hyphenated line break inside the title | LoRA | ❌ deferred |
+| Ligature corruption in the text layer | ColBERT (`Kha/t_tab`), MapReduce (`Simplied`) | ❌ deferred |
+| arXiv stamp and no venue line | 9 papers | ✅ |
+| `To appear in …` venue with trailing page number | Bigtable, MapReduce | ✅ |
+| Conference-acronym footer above a copyright line | Dynamo | ✅ |
+| Venue wrapped across a reference block | ColBERT | ❌ deferred |
+| Word-produced PDF | Dynamo | ✅ |
 
-Two of twenty-three challenges are in the benchmark. The corpus already covers
-nineteen of them; they are simply untranscribed.
+Nineteen of twenty-four are now in the benchmark and passing. The five that are
+not share one cause — a text layer damaged before extraction sees it — and are
+listed under *Deferred* below.
 
-## Defects the survey exposed
+## Defects the survey exposed — all fixed
 
-Ranked by how wrong the output is, all reproducible from the files on disk:
+Ranked by how wrong the output was, all reproducible from the files on disk,
+and every one now gated by a benchmark record and by unit tests:
 
 1. **An arXiv identifier's `YYMM` prefix is read as the publication year.**
    `arXiv:2004.04906v3 [cs.CL] 30 Sep 2020` yields **2004**, because `2004` is
@@ -151,38 +161,39 @@ Ranked by how wrong the output is, all reproducible from the files on disk:
    page number; ColBERT yields `of Proceedings of the 43rd International ACM
    SIGIR Conference on Research`; Dynamo yields an ISBN line.
 
-Items 1–3 produce *confidently wrong* values, which is the failure mode
-`core/parser/metadata.py` says it exists to avoid. Items 4–7 produce visibly
-broken ones.
+Items 1–3 produced *confidently wrong* values, which is the failure mode
+`core/parser/metadata.py` says it exists to avoid; items 4–7 produced visibly
+broken ones. An eighth surfaced only after the rest were fixed: an **unrecognised
+marker character** (`⋆`) made `Ethan Perez⋆` not a name, so a two-author line
+counted one, failed the author test and was read as title text — costing that
+paper its first two authors *and* appending both to its title. The marker set is
+now wider than typographic convention suggests, deliberately.
 
-## What to add, and in what order
+The metadata benchmark went from 100% over 2 papers to Title 77.8%, Author F1
+56.4%, Venue 66.7%, Year 66.7% over 9 the moment those papers were transcribed,
+and back to 100% over 10 once the defects were fixed. A `MIN_CASES` guard now
+fails if the corpus shrinks: ratcheting floors closes one route to a quietly
+weaker gate, and deleting the paper that fails is the other.
 
-Each entry names what it newly covers. The first five cover eight untested
-patterns and five of the seven defects.
+## Deferred: damage in the text layer
 
-1. **Dynamo** — junk `/Author`, Word-produced PDF, three-line author block ending
-   in `and …`, venue that is a copyright/ISBN string. The densest single record
-   available, and the only junk-info case in the corpus.
-2. **GPT-3** — the arXiv-year defect, the largest author block (31 names over
-   seven space-separated lines), title-swallow. One record, three defects.
-3. **ImageNet** — non-standard info keys carrying the right year three times
-   over, the `/ModDate` defect, one-author-per-line without markers.
-4. **ResNet** — venue and year present only in `/Subject`, single-line
-   space-separated authors, a PyPDF2-rewritten file.
-5. **Mistral 7B** — 18 authors across five comma-separated lines; isolates the
-   multi-line author block from every other defect, since its title, venue and
-   year are already right.
-6. **ColBERT** — ligature corruption in the text layer rescued by the info dict,
-   a DOI, an ACM venue line that trims wrongly.
-7. **LoRA** — small-caps title with inserted spaces *and* a hyphenated line
-   break.
-8. **Bigtable** or **MapReduce** — no information dictionary whatsoever, and
-   `To appear in` venues.
+Five papers are still extracted imperfectly, and they share a cause — the text
+layer is wrong before extraction receives it, so no heuristic over that text can
+recover the answer. Repairing it is a different piece of work, tracked here
+rather than left as a silent gap.
 
-**Adding these turns the benchmark red, and that is the point.** The sequence is
-transcribe → watch it fail → fix the parser → let the floor ratchet up. Floors
-are never lowered to accommodate a new case (ADR-0012); a case that cannot be
-fixed yet is a recorded failure, not a relaxed threshold.
+| Paper | What the text layer contains | Consequence |
+|---|---|---|
+| LoRA | `LORA: L OW-R ANK ADAPTATION OF LARGE LAN- GUAGE MODELS` | Small caps render as spaced capitals, and the title wraps mid-word |
+| QLoRA | `QL ORA: Efficient Finetuning of Quantized LLMs` | Same, plus a fourth author on a line the continuation rule declines |
+| SELF-RAG | `SELF -RAG: L EARNING TO RETRIEVE , G ENERATE` | Same |
+| MapReduce | `Simplied` for `Simplified` | The `fi` ligature is dropped rather than decomposed |
+| ColBERT | `Omar Kha/t_tab`; venue wrapped over four lines of an ACM reference block | Names rescued by the info dict; venue is a fragment |
+| FlashAttention | `Tri Daoy`, `Christopher Réy` | A dagger degraded to a plain `y`, indistinguishable from a surname's last letter without reading the affiliation lines' leading markers |
+
+None are in the benchmark, because a record whose ground truth cannot be reached
+turns the gate red permanently and gates nothing. They are candidates for the
+first record *after* text-layer repair exists.
 
 ## What the corpus itself is missing
 
@@ -219,6 +230,19 @@ with genuine overlap** and meets that target on its own. The distributed-systems
 trio and the CV pair are valuable for metadata coverage but weak for retrieval:
 questions spanning MapReduce and SELF-RAG have no honest answer.
 
-**Only 2 of the 17 are currently indexed**, so the labelled set covers two
-papers. Indexing the 12-paper cluster and relabelling is the next step for the
-retrieval side; see `benchmarks/retrieval/README.md`.
+**All 17 are now indexed** — 17 papers, 1442 chunks — so the corpus meets §8 and
+exceeds it. `benchmarks/retrieval/v1.json` still covers only the two papers that
+were indexed when it was labelled. Its labels stay valid (a label is a
+`(query, chunk)` judgement, and chunk ids are stable), but every query comes from
+two papers, so it measures retrieval *within* them against fifteen papers of
+distractors. **Relabelling over the full corpus is the retrieval side's next
+step**, and it is a long job rather than a hard one: grading is one call per
+pooled candidate and now runs on the heavy tier, so 17 papers is on the order of
+1500 calls and wants batching against a free tier's daily quota.
+
+Ingesting the fifteen also exposed a defect the parser benchmark could not:
+**two papers failed to index entirely** with `psycopg.DataError`, because their
+text layer contains NUL bytes and PostgreSQL rejects those in a text column. They
+parsed and chunked perfectly first, so the whole embedding pass was spent before
+the failure. NUL bytes are now stripped in `PdfLoader`, at the single edge PDF
+text enters through.
