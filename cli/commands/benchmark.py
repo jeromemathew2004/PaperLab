@@ -1,6 +1,6 @@
 """``rag benchmark`` -- build and score the platform's benchmark datasets.
 
-Three commands, two datasets:
+Five commands, two datasets:
 
 * ``metadata`` scores bibliographic extraction against transcribed ground truth.
   The same scoring the test gate runs, surfaced for a human: the gate answers
@@ -10,6 +10,13 @@ Three commands, two datasets:
   assistance. Needs PostgreSQL and a model.
 * ``inspect`` summarises a labelled set and names the queries a human should
   validate before it is trusted.
+* ``evaluate`` scores one or more retrieval strategies against that ground
+  truth -- Recall@K, Precision@K, MRR, nDCG@K (``PRD.md`` §12). Needs
+  PostgreSQL; ``bm25``/``hybrid`` additionally hold the corpus in process
+  memory (see :mod:`core.retrieval.corpus`).
+* ``export-corpus`` writes the indexed corpus to a self-contained fixture so
+  :mod:`core.evaluation.regression_gate` can score retrieval in CI without a
+  database or the (git-ignored) source PDFs. Needs PostgreSQL.
 """
 
 from __future__ import annotations
@@ -32,6 +39,9 @@ from core.evaluation.benchmark import (
 )
 from core.evaluation.labelling import LabellingConfig, build_benchmark
 from core.evaluation.metadata import MetadataCase, load_dataset, score_case, score_dataset
+from core.evaluation.metrics import DEFAULT_K
+from core.evaluation.metrics import evaluate as evaluate_retriever
+from core.evaluation.regression_gate import DEFAULT_CORPUS_FIXTURE, write_corpus_fixture
 from core.registry import available
 from core.retrieval.base import Retriever
 from core.services import (
@@ -41,7 +51,7 @@ from core.services import (
     unit_of_work,
 )
 
-__all__ = ["generate", "inspect", "metadata", "register"]
+__all__ = ["evaluate", "export_corpus", "generate", "inspect", "metadata", "register"]
 
 _DEFAULTS = LabellingConfig()
 """Defaults read from the config object rather than restated, so the CLI cannot
@@ -66,6 +76,8 @@ def register(app: typer.Typer) -> None:
     group.command("metadata")(metadata)
     group.command("generate")(generate)
     group.command("inspect")(inspect)
+    group.command("evaluate")(evaluate)
+    group.command("export-corpus")(export_corpus)
     app.add_typer(group, name="benchmark")
 
 
@@ -82,9 +94,17 @@ def generate(
 ) -> None:
     """Generate retrieval ground truth over the indexed corpus.
 
-    Writes candidate labels, every query marked unvalidated. A human validates a
-    sample before the set is treated as ground truth (``PRD.md`` §8) — run
-    ``rag benchmark inspect`` to see which queries that sample is.
+    Writes candidate labels; a human validates a sample before the set is
+    treated as ground truth (``PRD.md`` §8) — run ``rag benchmark inspect`` to
+    see which queries that sample is.
+
+    Checkpointed after every query and resumable: if ``--out`` already holds a
+    benchmark built from the same chunking, this continues it instead of
+    starting over, and a chunk that already has a label is never re-labelled or
+    re-paid for. That is what makes a quota wall mid-run recoverable — rerun the
+    same command, against the same backend or a different one, and it picks up
+    where the last attempt stopped. Point ``--out`` elsewhere for a deliberate
+    from-scratch run.
 
     Needs PostgreSQL and a reachable model. Both writing and grading go to the
     heavy provider: grading here decides ground truth, and the light tier was
@@ -93,8 +113,8 @@ def generate(
     label in batches rather than downgrading the grader.
 
     Raises:
-        typer.Exit: With code 1 if the corpus is empty — there is nothing to
-            label, and writing an empty benchmark would be worse than failing.
+        typer.Exit: With code 1 if the corpus is empty, or if ``--out`` exists
+            but was built from a different chunking and cannot be resumed.
     """
     settings = resolve_settings()
     with unit_of_work()() as uow:
@@ -112,25 +132,127 @@ def generate(
         typer.echo("No indexed papers. Ingest something before labelling.", err=True)
         raise typer.Exit(code=1)
 
+    chunking = _chunking_fingerprint()
+    resume = None
+    if out.exists():
+        resume = load_benchmark(out)
+        if resume.chunking != chunking:
+            typer.echo(
+                f"{out} was built from chunking {resume.chunking}, but this run is "
+                f"configured for {chunking}. A different chunker means the same chunk "
+                f"id points at different text -- point --out elsewhere for a fresh run.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        typer.echo(f"Resuming {out}: {resume.summary()}")
+
     heavy = build_heavy_provider(settings)
     typer.echo(
         f"Labelling {len(papers)} paper(s), {len(chunks)} chunks, on {heavy.name}/{heavy.model_id}."
     )
-    benchmark = build_benchmark(
-        chunks,
-        papers,
-        _every_strategy(settings),
-        writer=heavy,
-        grader=heavy,
-        chunking=_chunking_fingerprint(),
-        config=LabellingConfig(candidate_k=candidate_k, max_queries_per_paper=per_paper),
-    )
+    try:
+        benchmark = build_benchmark(
+            chunks,
+            papers,
+            _every_strategy(settings),
+            writer=heavy,
+            grader=heavy,
+            chunking=chunking,
+            config=LabellingConfig(candidate_k=candidate_k, max_queries_per_paper=per_paper),
+            resume=resume,
+            checkpoint=lambda partial: write_benchmark(partial, out),
+        )
+    except RuntimeError as error:
+        typer.echo(
+            f"{error} Progress up to that point is already saved in {out} — "
+            f"rerun this command to continue.",
+            err=True,
+        )
+        raise typer.Exit(code=1) from error
+
     write_benchmark(benchmark, out)
     typer.echo(f"Wrote {out}: {benchmark.summary()}")
     typer.echo(
-        f"Every query is unvalidated. Validate at least "
+        f"{benchmark.validated_fraction:.0%} validated. Validate at least "
         f"{MIN_VALIDATED_FRACTION:.0%} before trusting the set."
     )
+
+
+def evaluate(
+    dataset: Annotated[
+        Path | None, typer.Option("--dataset", help="Override the default labelled set.")
+    ] = None,
+    k: Annotated[
+        int, typer.Option("--k", help="Depth to score Recall/Precision/nDCG at.")
+    ] = DEFAULT_K,
+    strategy: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--strategy",
+            help="Retrieval strategy to score. Repeatable; every registered one by default.",
+        ),
+    ] = None,
+) -> None:
+    """Score retrieval strategies against labelled ground truth.
+
+    Recall@K, Precision@K, MRR and nDCG@K (``PRD.md`` §12) for one strategy or
+    every registered one, so dense-vs-BM25-vs-hybrid -- this project's central
+    experiment (``PRD.md`` §5a) -- is one command rather than three.
+
+    Needs PostgreSQL. ``bm25`` and ``hybrid`` additionally hold the chunk
+    corpus in this process's memory and pay one O(corpus) rebuild on first use
+    (see :mod:`core.retrieval.corpus`).
+    """
+    benchmark = load_benchmark(dataset)
+    settings = resolve_settings()
+
+    with unit_of_work()() as uow:
+        indexed = {chunk.id for chunk in uow.chunks.list_corpus()}
+    missing = benchmark.missing_chunk_ids(indexed)
+    if missing:
+        typer.echo(
+            f"Warning: {len(missing)} labelled chunk(s) are not in the current corpus. "
+            f"Every strategy's score is silently lower for it, which reads as retrieval "
+            f"having gotten worse rather than as the dataset being stale.",
+            err=True,
+        )
+
+    for name in strategy or available("retrieval"):
+        retriever = build_retriever(settings.model_copy(update={"retriever": name}))
+        typer.echo(evaluate_retriever(retriever, benchmark, strategy=name, k=k).render())
+        typer.echo("")
+
+
+def export_corpus(
+    dataset: Annotated[
+        Path | None, typer.Option("--dataset", help="Override the default labelled set.")
+    ] = None,
+    out: Annotated[
+        Path, typer.Option("--out", help="Where to write the corpus fixture.")
+    ] = DEFAULT_CORPUS_FIXTURE,
+) -> None:
+    """Export the indexed corpus as a self-contained fixture for the CI regression gate.
+
+    The gate (:mod:`core.evaluation.regression_gate`) runs offline -- no
+    PostgreSQL, no PDFs, since ``datasets/papers/*`` is git-ignored -- so it
+    needs the corpus's chunk text checked in rather than looked up live. Re-run
+    this whenever ``--dataset`` grows to cover a paper the fixture does not yet
+    have, or the corpus is re-ingested; a stale fixture fails the gate loudly
+    (a labelled chunk id it cannot find) rather than scoring silently wrong.
+
+    Needs PostgreSQL.
+    """
+    benchmark = load_benchmark(dataset)
+    with unit_of_work()() as uow:
+        chunks = uow.chunks.list_corpus()
+    missing = benchmark.missing_chunk_ids(chunk.id for chunk in chunks)
+    if missing:
+        typer.echo(
+            f"Warning: {len(missing)} labelled chunk(s) are not in the current corpus.",
+            err=True,
+        )
+    write_corpus_fixture(chunks, out)
+    typer.echo(f"Wrote {out}: {len(chunks)} chunks.")
 
 
 def inspect(

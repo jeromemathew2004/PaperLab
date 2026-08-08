@@ -75,7 +75,16 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Day 19 — the retrieval benchmark and the corpus coverage
+**Last completed:** Out of schedule — the CI evaluation-regression gate.
+`core/evaluation/regression_gate.py`, `rag benchmark export-corpus`,
+`benchmarks/retrieval/corpus_v1.json`, `benchmarks/baseline.json`, and a real
+`evaluation-gate` job in `.github/workflows/ci.yml` replacing the stub. See the
+"Not yet started" block below for what this closes and **the validation-coverage
+caveat that makes the recorded baseline provisional**; **1177 unit tests green**
+in the default run (11 new for this module) plus 2 new `integration`-marked
+tests verified locally, all four gates clean.
+
+**Previously:** Day 19 — the retrieval benchmark and the corpus coverage
 report. See the Day 19 block below; **1064 unit tests green**, all four gates
 clean.
 
@@ -811,6 +820,249 @@ its queries come from the 2 papers indexed at the time, and fifteen papers of
 distractors are now retrievable. That is a long job rather than a hard one —
 grading is one call per pooled candidate on the heavy tier.
 
+**Cerebras and NVIDIA NIM added as presets (unscheduled).** Both speak the
+OpenAI Chat Completions protocol, so each is one `OpenAICompatibleProvider`
+subclass in `core/llm/presets.py` — the same pattern as `groq`/`openrouter` —
+rather than a new provider class. Registered unconditionally like every other
+bundled provider, so `available("llm")` stays identical across machines
+regardless of which keys are set; `configured_providers()` / `GET /v1/config`
+report usability separately. Both are documented as testing/evaluation
+backends, not production defaults.
+
+The relabelling run above is what surfaced the need: it was first attempted on
+Gemini, which hard-caps its free tier at **20 requests/day** — not per-minute —
+so a single pooled query (~16-21 grading calls) can exhaust a whole day's quota
+in one question. That is unrelated to corpus size and not fixable by scoping
+the run down.
+
+Verified live before picking defaults, the same rigor the other presets used:
+- **Cerebras**: `gpt-oss-120b` is the only one of its three catalogue models
+  (`gpt-oss-120b`, `gemma-4-31b`, `zai-glm-4.7`) matching a suggested default,
+  but the configured key returned `402 payment_required_error` on all three —
+  an account-level billing gap, not a per-model one. Set as `DEFAULT_MODEL`
+  anyway since it is the right model id, but documented as **unverified
+  callable**, unlike every other default in `presets.py`.
+- **NVIDIA NIM**: the obvious pick, `meta/llama-3.3-70b-instruct`, timed out
+  past 90s on every attempt (reproduced 3x) — a per-account entitlement gap,
+  not a transient blip. `mistralai/mistral-large-2-instruct` 404s immediately
+  as "not found for account", NIM's wording for "catalogued, not deployed to
+  you." `openai/gpt-oss-120b` answered both a plain completion and a
+  structured-output call correctly and is the default.
+
+**`rag benchmark generate` is checkpointed and resumable (unscheduled).**
+Every free tier tried for the relabelling ran dry mid-run — Gemini's 20/day,
+then Groq's 200K TPD, twice — and each failure threw away everything produced
+so far, because `write_benchmark` ran exactly once, after `build_benchmark`
+returned successfully. `build_benchmark` now takes `resume` (a prior
+`RetrievalBenchmark`, chunking-fingerprint-checked the way `load_benchmark`
+already checks one) and `checkpoint` (called after every new query); the CLI
+auto-resumes from `--out` if it exists and checkpoints back to that same path.
+First real use resumed the actual Day-19 file — 15 queries, 20% hand-validated
+— preserving its `validated` flags exactly, not just in the tests that pin the
+mechanism (`tests/unit/evaluation/test_labelling.py::TestCheckpointing`,
+`::TestResume`).
+
+**A real fallback-chain bug found and fixed by combining Gemini with it for
+the first time this session.** `core/llm/errors.py`'s `_UNAVAILABLE_PATTERN`
+matched the bare word `billing`, and Gemini's plain `RESOURCE_EXHAUSTED` 429 —
+an ordinary same-day-retryable rate limit — appends Google's generic "check
+your plan **and billing details**" to every quota error, retryable or not.
+That misclassified a retryable rate limit as permanently unavailable and made
+a real three-link chain (`groq,gemini,nvidia_nim`) give up on the second link
+without ever trying the third — observed live: 4 wasted calls against Gemini's
+scarce daily budget before the fix, each one immediately fatal instead of
+falling through. Fixed by dropping the bare `billing` alternative (`payment
+required` alone still catches genuine billing blocks, Cerebras's 402 among
+them); `tests/unit/llm/test_errors.py`'s existing `"gemini-quota"` case never
+caught this because its fixture text stopped short of the real message's
+`and billing details` — updated to the full string, plus a dedicated
+regression test naming the exact failure.
+
+**`core/evaluation/metrics.py` — Recall@K, Precision@K, MRR, nDCG@K
+(`PRD.md` §12), and `rag benchmark evaluate`.** Mirrors
+`core/evaluation/metadata.py`'s shape: a pure `score_query` (one query's ranked
+results against its ground truth, no I/O) and `evaluate` (runs a `Retriever`
+over every benchmark query and aggregates) — the same split as
+`score_case`/`score_dataset`. Precision@K divides by `k`, not by however many
+results actually came back, matching the standard TREC definition rather than
+being lenient with a retriever that returned less than asked. nDCG uses the
+benchmark's graded (0-2) relevance with exponential gain, which is the actual
+reason labels are graded rather than binary (see `core/evaluation/benchmark.py`
+module docstring) — Recall/Precision cannot tell a direct answer from merely
+useful context apart, nDCG is the metric that spends the grade. The CLI command
+checks `RetrievalBenchmark.missing_chunk_ids` against the live corpus before
+scoring and warns if any labelled chunk is gone, since that would otherwise
+silently lower every strategy's score and read as "retrieval got worse" rather
+than "the dataset is stale." 23 unit tests, no database or model needed since
+everything is scored against hand-built benchmarks and a stub retriever; the
+CLI wiring itself (needs PostgreSQL, and `bm25`/`hybrid` need the corpus in
+memory) is untested at that layer, matching `generate`'s own precedent.
+
+**A second checkpoint/resume defect found and fixed: papers were starved, not
+just slow.** Eight successive resumed runs (each dying to a rate limit) left
+11 of 17 papers with **zero** queries, because `build_benchmark` always walked
+`papers` in the same fixed order and kept dying partway through the same early
+ones before ever reaching the rest. Fixed by sorting papers by ascending
+existing-query-count (from `resume`) on every run, so the least-covered paper
+always goes first — an interrupted run's *coverage* now improves monotonically,
+not just its total count. `tests/unit/evaluation/test_labelling.py::TestResume
+::test_the_least_covered_paper_goes_first` pins it with two papers deliberately
+listed covered-first, to prove order-in-the-list alone must not decide.
+
+**`rag benchmark evaluate` run live against the real (still-partial) benchmark
+— 41 queries, 239 labels, all 17 papers represented.** Hybrid leads on
+Recall@10 (78.8%) and Precision@10 (40.5%); BM25 leads on MRR (95.9%) and
+nDCG@10 (77.5%, edging out Hybrid's 75.9%); Dense is weakest on every metric
+(Recall@10 69.5%, nDCG@10 67.9%) — consistent with the Day 13 finding by hand
+that dense alone missed Table 1 while BM25/hybrid both found it. Against
+`PRD.md` §12 (nDCG@10 ≥ 0.7, Recall@10 ≥ 0.8): BM25 and Hybrid clear nDCG,
+none yet clear Recall@10. **Precision@10 needed a second number to be
+readable**: this benchmark's ground truth is sparse (5.83 relevant chunks per
+query on average, some queries as low as 1), so even a hypothetical perfect
+retriever caps out at 52.4% — Hybrid's 40.5% is ~77% of that ceiling, not the
+mediocre-looking raw number it first appears to be.
+
+**Relabelling paused, deliberately, mid-corpus.** Continuing would broaden
+coverage of the 11 still-thin papers (more representative, per the fix above)
+but was confirmed *not* to reliably move the reported scores up or down — the
+retrievers do not change, only which queries exist to measure them with — and
+it does not retroactively re-pool the original Day-19 15 queries against the
+now-17-paper corpus either (only new chunks get new queries; existing queries'
+candidate pools are never revisited). Resumable anytime, zero setup, via the
+same `rag benchmark generate --per-paper 2` command with a
+`LLM_HEAVY_PROVIDER`/`LLM_FALLBACKS` chain that has quota.
+
+**`core/evaluation/generation.py` — Faithfulness and Answer Relevance
+(`PRD.md` §12, Faithfulness target ≥ 0.85), the generation half of Days 20-21.**
+Two judge calls, deliberately not one: "is this grounded" and "does this
+address what was asked" fail independently and have different fixes.
+Faithfulness extracts every claim the answer makes and checks each against
+`render_context(answer.reranked_chunks)` — the exact passages the answer
+actually saw, reusing the same numbering the generation prompt used, rather
+than reconstructing it a second way. A claim-free answer (a refusal) scores
+**1.0**, not 0.0 — nothing was asserted, so nothing is ungrounded, and scoring
+it 0.0 would penalise exactly the deterministic-refusal behaviour `prompts/qa.yaml`
+is designed to produce. Relevance stays a single 0-2 grade, the same shape and
+reasoning as `core/evaluation/benchmark.py`'s `MAX_GRADE`, arrived at
+independently rather than imported, since the two are different judgements
+that happen to want the same granularity. Caching by `(prompt hash, model id,
+config hash)` and mean±std over ≥3 runs (`PRD.md` §9) are explicitly not this
+module's job — both need a repeated-invocation caller that does not exist yet
+(the Experiment/Evaluation runner), and building a cache for nothing to call it
+would be speculative; `core/evaluation/metrics.py` drew the identical boundary
+for retrieval metrics. Temperature 0 needs no code here either — every
+provider already defaults to it.
+
+**Faithfulness needs the heavy tier — confirmed live, a third data point for
+ADR-0011, not assumed from the first two.** Asked to judge whether "BERT has
+12 transformer layers." is supported by a passage stating exactly that,
+`llama3.2:3b` answered `supported=False`. The identical call on Groq's
+`openai/gpt-oss-120b` correctly answered `True`, and on a second case correctly
+told a real claim apart from a fabricated one in the same answer (0.5, not 0 or
+1). Claim extraction plus verification is harder than the single-passage
+relevance grading ADR-0011 already found the light tier reliable at, and lands
+squarely in the territory that ADR-0011 already named unreliable. Relevance's
+single-grade shape looked fine in this same spot-check, closer to what
+ADR-0011 validated, but has not had a systematic sample run — encouraging, not
+proven. 12 unit tests against a scripted judge, plus this live spot-check
+against real Ollama and Groq calls (not committed as a test — it needs live
+services — but recorded here the way every other empirical finding in this
+file is).
+
+**The end-to-end path — real question, real pipeline, real judge — found two
+more real defects, both fixed same-day.** `engine.ask()` against a real
+question ("how many attention heads and encoder depth in the *base*
+Transformer") retrieved five passages, none of which state the base model's
+figures — only a BERT-paper passage discussing "the largest Transformer
+explored in Vaswani et al. (2017) is (L=6, H=1024, A=16)". Two consecutive
+identical calls produced different answers (the already-documented Day 18
+finding that a hosted MoE model is not bit-deterministic, reconfirmed): one
+run hallucinated, reporting the largest variant's numbers as base's; the other
+correctly refused. Two defects fell out of chasing this down:
+
+- **The Faithfulness judge missed the hallucination.** It checked whether "16
+  attention heads" appeared in the passages and stopped there, without
+  checking that the passage attached that number to *base* rather than
+  *largest* — scored `supported=true`, wrongly. `prompts/judge_faithfulness.yaml`
+  bumped to v2: `supported: true` now requires the passages to attach the
+  claimed fact to the *same subject* the claim names, not merely to contain a
+  matching number. Re-run against the exact captured hallucination: score
+  went from the old prompt's wrong `1.0` to the correct `0.0` on both claims —
+  and correctly so for the "encoder depth 6" claim too, which happens to be
+  true of the real base model but is not attested for it *in this passage*,
+  and a judge with only this passage has no license to assume it matches
+  outside knowledge (the prompt already forbids that).
+- **The citation was silently dropped.** The hallucinating answer cited
+  `【5】` — CJK-style lenticular brackets, not the ASCII `[5]` the prompt asks
+  for — a documented quirk of models with heavy multilingual pretraining.
+  `extract_citations`'s `CITATION_PATTERN` matched ASCII only, so a citation
+  the model plainly intended vanished with no error. Fixed two ways: the
+  pattern now also matches full-width (`［］`) and lenticular (`【】`) brackets
+  (`core/generation/citations.py`), and `prompts/qa.yaml` (bumped to v2) now
+  says "ASCII square brackets" explicitly rather than just "square brackets" —
+  tolerating the wrong glyph after the fact is cheaper to guarantee than
+  preventing it, so both landed rather than either alone.
+
+Neither defect was hypothetical or found by writing a harder test — both came
+from actually running the thing and reading the output, which is the reason
+this file keeps recording "run it for real" as a distinct step from "the unit
+tests pass."
+
+**`Experiment`/`Evaluation` persistence + `POST /v1/experiments/run` — the
+phase after Days 20-21, done the same day.** Two tables
+(`core/db/models.py`, migration `0006_experiment_evaluation`), one repository
+(`ExperimentRepository`, owning both — they are always created together, so a
+second repository would only add a constructor call every caller makes in
+lockstep with the first), `core.evaluation.experiment.run_retrieval_experiment`
+(handed an already-built `Retriever` and `UnitOfWorkFactory`, like every other
+`core/evaluation/` module — the composition root stays the only place
+`AppSettings` becomes concrete objects), `core.tasks.run_experiment`
+(job-based, mirrors `run_paper_comparison`'s shape exactly), and
+`api/routers/experiments.py` (`POST /run` 202+job id, `GET`, `GET /{id}`,
+`GET /{id}/evaluation`).
+
+**v1 scores retrieval only — a deliberate scope cut, flagged and confirmed
+before writing any code.** A generation experiment would need mean +/- std
+over >= 3 repeated judge calls against some set of questions (`PRD.md` §9),
+and *which* questions is a real, separate design decision this phase
+deliberately did not make. Retrieval reuses `benchmarks/retrieval/v1.json` and
+`core/evaluation/metrics.py` exactly as they already exist — this phase is
+persistence and an API around already-built, already-verified code, not new
+evaluation logic.
+
+**The SDD's literal 4-table schema (`Experiment`, `Evaluation`,
+`PipelineConfiguration`, `Dataset`) was cut to 2, with the deviation recorded
+rather than silently decided.** `Experiment.pipeline_config` is inline JSONB
+and `dataset_ref` a plain path string, not foreign keys into two more tables.
+Nothing today queries across experiments by configuration — no dashboard
+exists, `frontend/` is still scaffolded — so normalising for that now would be
+exactly the speculative abstraction `core/evaluation/`'s own modules have
+consistently avoided (`core/evaluation/generation.py`'s caching cut is the
+same shape of decision). Postgres can still filter/group on JSONB fields if
+that need arrives; this does not foreclose the normalised tables, it just does
+not pre-build them unused.
+
+**Verified against real Postgres three ways, not just unit tests with
+fakes.** `tests/integration/test_persistence.py::TestMigrationMatchesModels`
+(pre-existing, run unmodified) found zero drift between the hand-written
+migration and the hand-written models — the strongest available check for a
+migration nobody autogenerated. A new `TestExperimentRepository` (8 cases)
+caught a real bug in its own first version: two `create()` calls inside one
+`session_scope` got *identical* `created_at` values, because Postgres's
+`now()` is transaction-scoped, not statement-scoped — the newest-first
+ordering test was silently exercising the `id` tiebreak instead of creation
+order, and failed only when run alongside the rest of the suite, not in
+isolation. Fixed by splitting the two creates into separate transactions, the
+same lesson `core/evaluation/labelling.py`'s `PaperRepository.list` ordering
+already encodes for exactly this reason. Finally, `run_retrieval_experiment`
+was called for real against the live corpus (hybrid, no dataset override) after
+applying the migration to the dev database: it wrote a real `Experiment` and
+`Evaluation`, read both back in a fresh transaction, and produced metrics
+identical to `rag benchmark evaluate`'s earlier hybrid run (mrr 0.886, nDCG@10
+0.759, Recall@10 0.788) — the same underlying function, now reachable two
+ways. The verification row was deleted afterward; nothing from this check is
+left in the dev database.
+
 **Two-store consistency (decided in Days 6-7, worth not re-litigating):**
 Postgres and Chroma cannot share a transaction, so ordering is the mechanism —
 Postgres commits the paper as `processing` with its chunks, then Chroma takes
@@ -829,20 +1081,23 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 1064 tests passing locally (plus all 27 `postgres`-marked tests green
-against a live PostgreSQL 18), 189 files type-checked, no lint findings.
+commit: 1177 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 159 files type-checked, no lint findings.
 
-Two more checks worth a minute, neither part of the gate:
+Three more checks worth a minute, none part of the gate above:
 
 ```bash
-uv run rag benchmark metadata      # extraction accuracy per field, offline
-uv run rag benchmark inspect       # the labelled retrieval set and its coverage
+uv run rag benchmark metadata                      # extraction accuracy per field, offline
+uv run rag benchmark inspect                        # the labelled retrieval set and its coverage
+uv run python -m core.evaluation.regression_gate    # retrieval regression gate, offline
 ```
 
 The first needs nothing but the checkout and exits non-zero on any imperfect
 case. The second reads `benchmarks/retrieval/v1.json` and prints how much of it
 a human has validated; add `--text` (needs PostgreSQL) to read the passages
-behind the grades.
+behind the grades. The third is exactly what CI's `evaluation-gate` job runs
+(downloads `bge-small` on first use, ~130MB) — see "Current position" above for
+why its recorded baseline is provisional on that same validation coverage.
 
 Contributors who would rather not adopt `uv` can install from the committed
 `requirements.txt` / `requirements-dev.txt` instead. **Both are generated from
@@ -1006,14 +1261,84 @@ both defects found the first time real credentials were configured.
   `prompts/benchmark_{query,grade}.yaml`, `rag benchmark generate` / `inspect`,
   `benchmarks/retrieval/v1.json` (15 queries, 20% validated) and
   `benchmarks/corpus-coverage.md`.
+- **Out of schedule — the CI evaluation-regression gate.** The commented-out
+  `evaluation-gate` job in `.github/workflows/ci.yml` named a concrete blocker:
+  taken literally it needs a live, indexed corpus to score retrieval against,
+  but `datasets/papers/*` is git-ignored (no PDFs in the repo) and CI's
+  PostgreSQL is an empty, per-run service container. There was nothing for a
+  retriever to query.
+
+  Fixed by trading the live corpus for a self-contained fixture, the same move
+  `core/evaluation/metadata.py`'s ground truth already made: `rag benchmark
+  export-corpus` writes the indexed corpus's chunk text to
+  `benchmarks/retrieval/corpus_v1.json` (1442 chunks, 1.7MB), and
+  `core/evaluation/regression_gate.py` rebuilds a `dense` retriever from it
+  in-process — embedding with the real `bge-small` model, no Postgres or
+  Chroma needed. `python -m core.evaluation.regression_gate` scores nDCG@10
+  against `benchmarks/baseline.json` and fails past a 0.02 drop; `--record`
+  writes a new baseline. The CI job (`needs: quality`) downloads `bge-small`
+  (~130MB), which is why it is its own job rather than folded into `quality`.
+
+  **Scope is retrieval only, one strategy, v1** — a deliberate deviation from
+  the original stub, which also named `--max-faithfulness-drop`. Faithfulness
+  needs a live LLM call, meaning a CI secret and real provider quota, and this
+  project hit rate-limit walls on every provider tried while relabelling
+  (Groq TPD, Gemini's 20-requests-a-day cap, OpenRouter throttling). Gating
+  every PR on that risks failing builds on quota exhaustion instead of real
+  regressions, so it is left out; the offline-fixture trick that makes
+  retrieval scoring safe to run unattended does not extend to it. The strategy
+  gated is `dense` because it is `AppSettings`'s actual shipped default, not
+  because it scores highest — the gate protects what runs in production.
+
+  **A real, if small, discrepancy surfaced during verification and is now
+  understood, not just observed:** scoring the offline fixture gives
+  nDCG@10 = 0.6786, while `rag benchmark evaluate --strategy dense` against
+  the live, incrementally-built Postgres/Chroma corpus gives 0.686 — about
+  0.7 points apart. Re-running `--record` twice against the same fixture
+  reproduced 0.6786 both times, so the gate itself is deterministic; the gap
+  is Chroma's HNSW index being insertion-order-sensitive (an approximate
+  nearest-neighbour structure), and the fixture is embedded and added in one
+  sorted batch rather than the live corpus's seventeen incremental ingests.
+  Both are legitimate scores of the identical vectors — the gate compares
+  itself against itself run to run, which is what a regression gate needs,
+  not bit-for-bit agreement with the live system.
+
+  **The recorded baseline is provisional, and this is the one caveat worth
+  reading before trusting it.** `benchmarks/baseline.json` was recorded
+  against whatever `benchmarks/retrieval/v1.json` holds right now — 41
+  queries over 17 papers, but only **7% human-validated**, well under `PRD.md`
+  §8's 20% floor for treating a set as ground truth. That 41-query file is
+  itself uncommitted working-tree state: the relabelling run tracked as
+  "paused" (see below) left it there, ahead of what is committed at `HEAD`
+  (2 papers). The gate's mechanics do not depend on which benchmark backs
+  them — `export-corpus` and `--record` regenerate both files from whatever
+  labelled set exists, with no code change — but the specific numbers in the
+  repository right now inherit that set's current validation state. Recorded,
+  not silently baked in: flagged here and to the user before treating this as
+  finished.
 
 ### Not yet started
 
-`core/evaluation/` holds the two benchmark datasets and their loaders but **no
-metrics** — no Recall@K, Precision@K, MRR, nDCG or LLM-judge scoring exists, so
-nothing yet consumes the labelled set (Days 20-21). `experiments/` and
-`frontend/` are still scaffolded with docstring-only `__init__.py` files.
-`POST /v1/papers/{id}/reindex` remains specified and unbuilt.
+- **Out of schedule — Days 20-21 core scope, done ahead of the original
+  order.** `core/evaluation/metrics.py` (Recall@K, Precision@K, MRR, nDCG@K,
+  `rag benchmark evaluate`) and `core/evaluation/generation.py` (Faithfulness,
+  Answer Relevance) both exist and are both verified against real pipeline
+  output, not only scripted tests — see the entries above, including two real
+  defects (a fallback-chain misclassification, a Faithfulness subject-matching
+  gap, a citation-bracket bug) each found by actually running the thing.
+  `PRD.md` §9's reproducibility requirements (caching by prompt/model/config
+  hash, mean±std over >=3 runs) are deliberately **not** built yet — both need
+  a repeated-invocation caller (the Experiment/Evaluation runner) that does
+  not exist. Also not built: `PRD.md` §12's Performance metrics (Latency,
+  Token Usage, Retrieval Time, Generation Time), which were never part of
+  "Days 20-21" as scoped in this file and have no home yet.
+- `experiments/` and `frontend/` are still scaffolded with docstring-only
+  `__init__.py` files. `POST /v1/papers/{id}/reindex` remains specified and
+  unbuilt.
+- Retrieval-benchmark relabelling is paused at 41 queries / 17 papers, 7%
+  validated — well under `PRD.md` §8's 20% floor. Resuming it and validating a
+  sample changes the numbers `benchmarks/baseline.json` records (see the CI
+  evaluation-regression gate entry above), but not the gate's mechanics.
 
 ---
 
