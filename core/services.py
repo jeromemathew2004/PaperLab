@@ -121,9 +121,10 @@ class AppSettings(BaseSettings):
     )
     llm_provider: str = Field(
         default="ollama",
-        description="A registered LLM provider: ollama, gemini, openrouter, groq, or "
-        "openai_compatible for any other endpoint speaking the OpenAI protocol. Ollama "
-        "by default because it needs no key and costs nothing.",
+        description="A registered LLM provider: ollama, gemini, openrouter, groq, "
+        "cerebras, nvidia_nim, or openai_compatible for any other endpoint speaking the "
+        "OpenAI protocol. Ollama by default because it needs no key and costs nothing. "
+        "cerebras and nvidia_nim are for testing/evaluation, not the production default.",
     )
     llm_model: str | None = Field(
         default=None,

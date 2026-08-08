@@ -4,7 +4,7 @@ Importing this package registers every bundled provider under the ``llm``
 category, so ``registry.get("llm", "ollama")`` resolves without the caller
 importing the module that defines it.
 
-Five names ship (ADR-0009), and only two of them are real implementations:
+Seven names ship (ADR-0009), and only two of them are real implementations:
 
 * ``ollama`` -- local, keyless, the default, and the reason an untouched
   checkout costs nothing to run.
@@ -15,6 +15,10 @@ Five names ship (ADR-0009), and only two of them are real implementations:
 * ``openrouter`` and ``groq`` -- that same class with an endpoint and key
   variable bound to a name, because "switch providers by editing config" is only
   true if the config carries the endpoint.
+* ``cerebras`` and ``nvidia_nim`` -- the same pattern again, for testing and
+  evaluation rather than as production defaults. See
+  :class:`~core.llm.presets.CerebrasProvider` /
+  :class:`~core.llm.presets.NvidiaNimProvider`.
 
 Adding Together AI, DeepInfra, Fireworks, vLLM or LocalAI is a preset in
 :mod:`core.llm.presets`. Adding Anthropic is a class, like Gemini, because it
@@ -44,7 +48,12 @@ from core.llm.openai_compatible import (
     OPENAI_BASE_URL,
     OpenAICompatibleProvider,
 )
-from core.llm.presets import GroqProvider, OpenRouterProvider
+from core.llm.presets import (
+    CerebrasProvider,
+    GroqProvider,
+    NvidiaNimProvider,
+    OpenRouterProvider,
+)
 
 __all__ = [
     "API_KEY_ENV_VAR",
@@ -52,6 +61,7 @@ __all__ = [
     "DEFAULT_OLLAMA_MODEL",
     "DEFAULT_TEMPERATURE",
     "OPENAI_BASE_URL",
+    "CerebrasProvider",
     "FallbackProvider",
     "GeminiProvider",
     "GroqProvider",
@@ -59,6 +69,7 @@ __all__ = [
     "LLMProvider",
     "LLMRateLimitError",
     "LLMUnavailableError",
+    "NvidiaNimProvider",
     "OllamaProvider",
     "OpenAICompatibleProvider",
     "OpenRouterProvider",

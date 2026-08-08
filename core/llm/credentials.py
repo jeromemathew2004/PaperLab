@@ -39,6 +39,10 @@ class ProviderCredentials(BaseSettings):
     gemini_api_key: str | None = Field(default=None, description="Google AI Studio key.")
     openrouter_api_key: str | None = Field(default=None, description="OpenRouter key.")
     groq_api_key: str | None = Field(default=None, description="Groq key.")
+    cerebras_api_key: str | None = Field(default=None, description="Cerebras Cloud key.")
+    nvidia_nim_api_key: str | None = Field(
+        default=None, description="NVIDIA NIM (build.nvidia.com) key."
+    )
     openai_api_key: str | None = Field(
         default=None,
         description="OpenAI key, and the fallback for a generic openai_compatible "

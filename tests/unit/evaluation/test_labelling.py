@@ -19,7 +19,12 @@ from collections.abc import Sequence
 import pytest
 
 from core.chunking.chunk import Chunk, make_chunk_id
-from core.evaluation.benchmark import CorpusPaper, RetrievalBenchmark
+from core.evaluation.benchmark import (
+    BenchmarkQuery,
+    CorpusPaper,
+    RelevanceLabel,
+    RetrievalBenchmark,
+)
 from core.evaluation.labelling import (
     GeneratedQuestion,
     LabellingConfig,
@@ -329,6 +334,189 @@ class TestResilience:
         benchmark = self.run(flaky, 5, max_consecutive_failures=2)
 
         assert len(benchmark.queries) == 2
+
+
+class TestCheckpointing:
+    """``TestResilience`` covers one blip inside a run; this covers the run
+    dying anyway -- a whole free-tier chain exhausted, or the process killed.
+    Without a checkpoint, everything produced up to that point was previously
+    thrown away, because nothing was written until the function returned."""
+
+    def test_fires_after_each_new_query(self) -> None:
+        snapshots: list[RetrievalBenchmark] = []
+
+        build_benchmark(
+            [chunk(0), chunk(1)],
+            [paper()],
+            [StubRetriever(())],
+            writer=writer("q1?", "q2?"),
+            grader=grader(*(2,) * 40),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=2, candidate_k=5),
+            checkpoint=snapshots.append,
+        )
+
+        assert [len(snapshot.queries) for snapshot in snapshots] == [1, 2]
+
+    def test_does_not_fire_for_a_rejected_question(self) -> None:
+        snapshots: list[RetrievalBenchmark] = []
+
+        build_benchmark(
+            [chunk(0)],
+            [paper()],
+            [StubRetriever(())],
+            writer=writer(""),
+            grader=grader(),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=1, candidate_k=5),
+            checkpoint=snapshots.append,
+        )
+
+        assert snapshots == []
+
+
+class TestResume:
+    """Continuing from a checkpoint must never re-label, or re-pay for, a chunk
+    a prior attempt already covered."""
+
+    def existing(
+        self, *, chunk_id: str, query_id: str = "q0001", validated: bool = False
+    ) -> RetrievalBenchmark:
+        return RetrievalBenchmark(
+            schema_version=1,
+            chunking=CHUNKING,
+            papers=(paper(),),
+            queries=(
+                BenchmarkQuery(
+                    id=query_id,
+                    text="Existing question?",
+                    labels=(RelevanceLabel(chunk_id=chunk_id, grade=2),),
+                    source_chunk_id=chunk_id,
+                    paper_checksum=CHECKSUM,
+                    validated=validated,
+                ),
+            ),
+        )
+
+    def test_the_already_labelled_chunk_is_not_relabelled(self) -> None:
+        already = self.existing(chunk_id=make_chunk_id(CHECKSUM, 0))
+        question_writer = writer("q2?")
+
+        build_benchmark(
+            [chunk(0), chunk(1)],
+            [paper()],
+            [StubRetriever(())],
+            writer=question_writer,
+            grader=grader(*(2,) * 20),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=2, candidate_k=5),
+            resume=already,
+        )
+
+        assert len(question_writer.structured_calls) == 1
+
+    def test_resumed_and_new_queries_are_both_kept(self) -> None:
+        already = self.existing(chunk_id=make_chunk_id(CHECKSUM, 0))
+
+        benchmark = build_benchmark(
+            [chunk(0), chunk(1)],
+            [paper()],
+            [StubRetriever(())],
+            writer=writer("q2?"),
+            grader=grader(*(2,) * 20),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=2, candidate_k=5),
+            resume=already,
+        )
+
+        assert len(benchmark.queries) == 2
+
+    def test_a_resumed_query_keeps_its_own_validated_flag(self) -> None:
+        """A human may have hand-validated it since the checkpoint was written;
+        continuing the run must not discard that."""
+        already = self.existing(chunk_id=make_chunk_id(CHECKSUM, 0), validated=True)
+
+        benchmark = build_benchmark(
+            [chunk(0)],
+            [paper()],
+            [StubRetriever(())],
+            writer=writer(),
+            grader=grader(),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=1, candidate_k=5),
+            resume=already,
+        )
+
+        assert benchmark.queries[0].validated is True
+
+    def test_new_query_ids_continue_after_the_resumed_ones(self) -> None:
+        already = self.existing(chunk_id=make_chunk_id(CHECKSUM, 0))
+
+        benchmark = build_benchmark(
+            [chunk(0), chunk(1)],
+            [paper()],
+            [StubRetriever(())],
+            writer=writer("q2?"),
+            grader=grader(*(2,) * 20),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=2, candidate_k=5),
+            resume=already,
+        )
+
+        assert [query.id for query in benchmark.queries] == ["q0001", "q0002"]
+
+    def test_a_chunking_mismatch_is_refused(self) -> None:
+        """A different chunker means the same chunk id points at different
+        text -- silently mixing labels from two chunkings would corrupt the
+        set rather than merely miss some."""
+        already = self.existing(chunk_id=make_chunk_id(CHECKSUM, 0))
+        other_chunking = {**CHUNKING, "chunk_size": "500"}
+
+        with pytest.raises(ValueError, match="chunking"):
+            build_benchmark(
+                [chunk(0)],
+                [paper()],
+                [StubRetriever(())],
+                writer=writer(),
+                grader=grader(),
+                chunking=other_chunking,
+                resume=already,
+            )
+
+    def test_the_least_covered_paper_goes_first(self) -> None:
+        """A run that always started from the same fixed paper order would keep
+        dying (rate limits) partway through the same early papers on every
+        resume and never reach the rest -- observed live: 11 of 17 papers still
+        had zero queries after eight successive resumed runs, all fixed-order.
+        """
+        covered, uncovered = paper(CHECKSUM), paper(OTHER_CHECKSUM)
+        already = RetrievalBenchmark(
+            schema_version=1,
+            chunking=CHUNKING,
+            papers=(covered, uncovered),
+            queries=(
+                BenchmarkQuery(
+                    id="q0001",
+                    text="Existing question?",
+                    labels=(RelevanceLabel(chunk_id=make_chunk_id(CHECKSUM, 0), grade=2),),
+                    source_chunk_id=make_chunk_id(CHECKSUM, 0),
+                    paper_checksum=CHECKSUM,
+                ),
+            ),
+        )
+
+        benchmark = build_benchmark(
+            [chunk(1, checksum=CHECKSUM), chunk(0, checksum=OTHER_CHECKSUM)],
+            [covered, uncovered],  # covered listed first -- order alone must not decide
+            [StubRetriever(())],
+            writer=writer("q2?"),
+            grader=grader(*(2,) * 20),
+            chunking=CHUNKING,
+            config=LabellingConfig(max_queries_per_paper=1, candidate_k=5),
+            resume=already,
+        )
+
+        assert benchmark.queries[1].paper_checksum == OTHER_CHECKSUM
 
 
 @pytest.mark.parametrize("grade", [-1, 3])

@@ -85,13 +85,24 @@ _RATE_LIMIT_PATTERN = re.compile(
 )
 _UNAVAILABLE_PATTERN = re.compile(
     r"no longer available|not found|does not exist|deprecated|decommissioned"
-    r"|insufficient.?(quota|credit|balance)|payment required|billing|requires more credits",
+    r"|insufficient.?(quota|credit|balance)|payment required|requires more credits",
     re.IGNORECASE,
 )
 """Matched only when no status code is exposed. ``insufficient_quota`` is
 listed under *unavailable* rather than rate-limit on purpose: OpenAI-compatible
 backends use it for "you have no credits", which is a billing state a retry
-cannot clear, not a burst limit that time will."""
+cannot clear, not a burst limit that time will.
+
+**Bare ``billing`` was here and is deliberately gone.** Gemini's plain
+``RESOURCE_EXHAUSTED`` 429 -- a same-day-retryable rate limit -- reads "You
+exceeded your current quota, please check your plan **and billing details**."
+That sentence is Google's generic help text on *every* quota error, retryable
+or not, so matching on the bare word promoted an ordinary rate limit to
+permanently unavailable and made a real fallback chain (Groq to Gemini to
+NVIDIA NIM) give up on the second link before ever reaching the third --
+observed live, not hypothetical. ``payment required`` alone still catches a genuine
+billing block (Cerebras's ``402 payment_required_error`` among them) without
+that false positive."""
 
 
 def classify_provider_error(error: Exception, *, provider: str, model: str) -> Exception:

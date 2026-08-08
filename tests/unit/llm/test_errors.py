@@ -40,7 +40,9 @@ class TestRateLimits:
             FakeHttpError(429),
             Exception("Rate limit reached for model"),
             Exception("429 Too Many Requests"),
-            Exception("You exceeded your current quota, please check your plan"),
+            Exception(
+                "You exceeded your current quota, please check your plan and billing details"
+            ),
             Exception("ResourceExhausted: quota exceeded"),
             FakeHttpError(
                 413,
@@ -70,6 +72,23 @@ class TestRateLimits:
         than escalating.
         """
         classified = classify(FakeHttpError(413, "Request too large ... TPM: Limit 8000"))
+
+        assert is_retryable(classified)
+
+    def test_gemini_billing_boilerplate_does_not_end_the_chain(self) -> None:
+        """Observed live: Gemini's plain quota-exceeded 429 appends "please check
+        your plan and billing details" -- generic help text on every quota error,
+        retryable or not. Matching the bare word "billing" read this as permanent
+        and made a real three-link fallback chain (Groq to Gemini to NVIDIA NIM)
+        give up on the second link without ever trying the third.
+        """
+        classified = classify(
+            Exception(
+                "429 RESOURCE_EXHAUSTED. You exceeded your current quota, please check "
+                "your plan and billing details. Quota exceeded for metric: "
+                "generativelanguage.googleapis.com/generate_content_free_tier_requests"
+            )
+        )
 
         assert is_retryable(classified)
 

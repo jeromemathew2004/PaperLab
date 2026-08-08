@@ -37,7 +37,8 @@ written with ``validated: false`` and
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field
@@ -141,6 +142,13 @@ class _Progress:
     queries: list[BenchmarkQuery] = field(default_factory=list)
 
 
+_DESCRIPTION = (
+    "Retrieval ground truth generated with LLM assistance and pooled across every "
+    "retrieval strategy, then validated by hand in part. See "
+    "benchmarks/retrieval/README.md."
+)
+
+
 def build_benchmark(
     chunks: Sequence[Chunk],
     papers: Sequence[CorpusPaper],
@@ -151,6 +159,8 @@ def build_benchmark(
     chunking: dict[str, str],
     config: LabellingConfig | None = None,
     schema_version: int = 1,
+    resume: RetrievalBenchmark | None = None,
+    checkpoint: Callable[[RetrievalBenchmark], None] | None = None,
 ) -> RetrievalBenchmark:
     """Generate candidate queries and graded labels over an indexed corpus.
 
@@ -168,17 +178,67 @@ def build_benchmark(
             so staleness is detectable later.
         config: Limits for the run.
         schema_version: Version stamped on the produced dataset.
+        resume: A previously produced benchmark to continue. Its queries are
+            kept as-is -- including whatever ``validated`` they already carry --
+            and their source chunks are never re-labelled, so continuing a run
+            never re-pays for work already done. Must share ``chunking`` with
+            this run, checked here for the same reason
+            :func:`~core.evaluation.benchmark.load_benchmark` refuses a file
+            that omits it: a different chunker means the same chunk id points
+            at different text, and silently mixing labels from two chunkings
+            would corrupt the set rather than merely miss some.
+
+            Papers are processed **least-covered first**, ranked by ``resume``'s
+            own query count per paper. A run that always started from the same
+            fixed order would keep dying (rate limits) partway through the same
+            early papers on every resume and never reach the rest -- observed
+            live, not hypothetical: eleven of seventeen papers still had zero
+            queries after eight successive resumed runs, all fixed-order. This
+            is what makes an interrupted run's *coverage* improve monotonically
+            with every attempt, not just its total count.
+        checkpoint: Called with the benchmark accumulated so far after every
+            new query, so a caller can persist it. A labelling run is hundreds
+            of calls over tens of minutes against a free tier that can run out
+            of quota at any point; :class:`~core.llm.fallback.FallbackProvider`
+            covers *one backend* running dry mid-call, but not the whole chain
+            running dry, or the process dying outright. Without this, whatever
+            had been produced up to that point was simply lost, because nothing
+            was written until the function returned successfully. ``resume`` is
+            the other half: what a later call does with a checkpoint.
 
     Returns:
-        A :class:`~core.evaluation.benchmark.RetrievalBenchmark` whose queries are
-        all ``validated=False``. Nothing here decides the labels are good.
+        A :class:`~core.evaluation.benchmark.RetrievalBenchmark`. Every newly
+        produced query is ``validated=False``; a resumed query keeps whatever
+        it already had. Nothing here decides the labels are good.
+
+    Raises:
+        ValueError: If ``resume`` was built from a different ``chunking``.
     """
     settings = config or LabellingConfig()
+    if resume is not None and resume.chunking != chunking:
+        raise ValueError(
+            f"Cannot resume {len(resume.queries)} queries built from chunking "
+            f"{resume.chunking}; this run is configured for {chunking}. A different "
+            f"chunker means the same chunk id points at different text."
+        )
     by_id = {chunk.id: chunk for chunk in chunks}
-    progress = _Progress()
+    already_labelled = (
+        frozenset(query.source_chunk_id for query in resume.queries) if resume else frozenset()
+    )
+    progress = _Progress(queries=list(resume.queries) if resume else [])
 
-    for paper in papers:
-        candidates = _eligible(chunks, paper.checksum, settings)
+    def snapshot() -> RetrievalBenchmark:
+        return RetrievalBenchmark(
+            schema_version=schema_version,
+            chunking=chunking,
+            papers=tuple(papers),
+            queries=tuple(progress.queries),
+            description=_DESCRIPTION,
+        )
+
+    coverage = Counter(query.paper_checksum for query in progress.queries)
+    for paper in sorted(papers, key=lambda paper: coverage[paper.checksum]):
+        candidates = _eligible(chunks, paper.checksum, settings, exclude=already_labelled)
         for chunk in candidates[: settings.max_queries_per_paper]:
             progress.considered += 1
             try:
@@ -226,6 +286,8 @@ def build_benchmark(
                     validated=False,
                 )
             )
+            if checkpoint is not None:
+                checkpoint(snapshot())
 
     logger.info(
         "Labelled %d queries from %d passages (%d rejected, %d failed).",
@@ -234,31 +296,31 @@ def build_benchmark(
         progress.rejected,
         progress.failed,
     )
-    return RetrievalBenchmark(
-        schema_version=schema_version,
-        chunking=chunking,
-        papers=tuple(papers),
-        queries=tuple(progress.queries),
-        description=(
-            "Retrieval ground truth generated with LLM assistance and pooled across every "
-            "retrieval strategy, then validated by hand in part. See "
-            "benchmarks/retrieval/README.md."
-        ),
-    )
+    return snapshot()
 
 
-def _eligible(chunks: Sequence[Chunk], checksum: str, settings: LabellingConfig) -> list[Chunk]:
-    """Substantive chunks of one paper, longest first.
+def _eligible(
+    chunks: Sequence[Chunk],
+    checksum: str,
+    settings: LabellingConfig,
+    *,
+    exclude: frozenset[str] = frozenset(),
+) -> list[Chunk]:
+    """Substantive chunks of one paper, longest first, minus any already labelled.
 
     Longest first rather than sampled at random because length correlates with
     having a checkable fact in it, and a run capped at eight questions a paper
-    should spend them on the passages most likely to yield one.
+    should spend them on the passages most likely to yield one. ``exclude`` is
+    how a resumed run avoids re-labelling (and re-paying for) a chunk a prior
+    attempt already covered.
     """
     return sorted(
         (
             chunk
             for chunk in chunks
-            if chunk.document_checksum == checksum and len(chunk.text) >= settings.min_chunk_chars
+            if chunk.document_checksum == checksum
+            and len(chunk.text) >= settings.min_chunk_chars
+            and chunk.id not in exclude
         ),
         key=lambda chunk: len(chunk.text),
         reverse=True,

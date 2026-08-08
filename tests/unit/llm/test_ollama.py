@@ -74,11 +74,14 @@ def unreachable(monkeypatch: pytest.MonkeyPatch) -> FakeClient:
 
 class TestRegistration:
     def test_every_bundled_provider_is_registered(self) -> None:
-        """Five names, two real implementations: ``openrouter`` and ``groq`` are
-        the compatible provider with an endpoint bound to them (ADR-0009)."""
+        """Seven names, two real implementations: ``openrouter``, ``groq``,
+        ``cerebras`` and ``nvidia_nim`` are all the compatible provider with an
+        endpoint bound to them (ADR-0009)."""
         assert registry.available("llm") == [
+            "cerebras",
             "gemini",
             "groq",
+            "nvidia_nim",
             "ollama",
             "openai_compatible",
             "openrouter",
