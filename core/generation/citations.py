@@ -26,12 +26,21 @@ from core.retrieval.vector_store.base import SearchResult
 
 __all__ = ["CITATION_PATTERN", "extract_citations", "render_context"]
 
-CITATION_PATTERN = re.compile(r"\[(\d{1,3})\]")
-"""Matches a single bracketed number, e.g. ``[2]``.
+CITATION_PATTERN = re.compile(r"[\[［【](\d{1,3})[\]］】]")
+"""Matches a single bracketed number, e.g. ``[2]``, ``［2］`` or ``【2】``.
 
 Bounded to three digits so a stray ``[2024]`` in a sentence about a publication
 year is not read as a citation of passage 2024. Consecutive citations
 (``[1][2]``) match separately, which is the form the prompt asks for.
+
+**Full-width and lenticular brackets are matched too, observed live rather
+than anticipated.** ``prompts/qa.yaml`` asks for ASCII ``[``/``]``, but a real
+run against a heavy-tier model answered with ``【5】`` -- CJK-style lenticular
+brackets, a documented quirk of models with heavy multilingual pretraining --
+and the answer's own citation was silently dropped: ``extract_citations``
+found nothing, even though the model plainly intended to cite passage 5. This
+keeps resolution deterministic (a fixed, known set of glyphs, not fuzzy
+matching) while not depending on every backend obeying the prompt exactly.
 """
 
 

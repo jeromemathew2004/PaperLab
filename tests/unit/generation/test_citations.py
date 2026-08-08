@@ -112,3 +112,13 @@ class TestExtractCitations:
         (citation,) = extract_citations("[1]", passages("alpha"))
         assert citation.page_number == 1
         assert citation.document_checksum == CHECKSUM
+
+    def test_a_full_width_lenticular_bracket_still_resolves(self) -> None:
+        """Observed live: a heavy-tier model answered with `【`5`】`
+        instead of the ASCII brackets prompts/qa.yaml asks for, and the
+        citation was silently dropped even though the model clearly intended
+        one. CJK-style brackets are a documented quirk of heavily
+        multilingual-pretrained models, not something a prompt alone reliably
+        prevents."""
+        cited = extract_citations("Uses 16 heads【5】.", passages(*"abcde"))
+        assert [c.marker for c in cited] == [5]

@@ -114,7 +114,7 @@ class TestAuditTrail:
         metadata = engine.ask(QUESTION).metadata
         assert metadata["provider"] == "ollama"
         assert metadata["model"] == "llama3.2:3b"
-        assert metadata["prompt"] == "qa@1"
+        assert metadata["prompt"] == "qa@2"
 
 
 class TestRefusal:
