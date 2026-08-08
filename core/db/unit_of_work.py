@@ -20,7 +20,12 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
+from core.db.repositories import (
+    ChunkRepository,
+    ExperimentRepository,
+    IndexVersionRepository,
+    PaperRepository,
+)
 from core.db.session import session_scope
 
 __all__ = ["UnitOfWork", "UnitOfWorkFactory", "sqlalchemy_unit_of_work"]
@@ -33,6 +38,7 @@ class UnitOfWork:
     papers: PaperRepository
     chunks: ChunkRepository
     index_versions: IndexVersionRepository
+    experiments: ExperimentRepository
 
 
 UnitOfWorkFactory = Callable[[], AbstractContextManager[UnitOfWork]]
@@ -61,6 +67,7 @@ def sqlalchemy_unit_of_work(session_factory: sessionmaker[Session]) -> UnitOfWor
                 papers=PaperRepository(session),
                 chunks=ChunkRepository(session),
                 index_versions=IndexVersionRepository(session),
+                experiments=ExperimentRepository(session),
             )
 
     return factory

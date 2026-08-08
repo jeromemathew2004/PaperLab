@@ -22,7 +22,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from core.chunking.chunk import Chunk, make_chunk_id
 from core.db import models
-from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
+from core.db.repositories import (
+    ChunkRepository,
+    ExperimentRepository,
+    IndexVersionRepository,
+    PaperRepository,
+)
 from core.db.session import session_scope
 from core.parser.document import Document, Page, PaperMetadata, Section, SectionKind, TextBlock
 
@@ -434,3 +439,120 @@ class TestIndexVersionRepository:
                 dimension=384,
             )
             assert row.collection_name == "bge-small::v1"
+
+
+class TestExperimentRepository:
+    def test_create_and_read_back(self, session_factory: sessionmaker[Session]) -> None:
+        config = {"retriever": "hybrid", "reranker": None}
+        with session_scope(session_factory) as session:
+            created = ExperimentRepository(session).create(
+                pipeline_config=config, dataset_ref="benchmarks/retrieval/v1.json"
+            )
+            experiment_id = created.id
+
+        with session_scope(session_factory) as session:
+            found = ExperimentRepository(session).get(experiment_id)
+            assert found is not None
+            assert found.pipeline_config == config
+            assert found.dataset_ref == "benchmarks/retrieval/v1.json"
+
+    def test_an_unknown_id_is_none(self, session_factory: sessionmaker[Session]) -> None:
+        with session_scope(session_factory) as session:
+            assert ExperimentRepository(session).get(uuid.uuid4()) is None
+
+    def test_list_orders_newest_first(self, session_factory: sessionmaker[Session]) -> None:
+        # Separate transactions, not two creates in one: Postgres's now() is
+        # transaction-scoped, so both rows would get the identical created_at
+        # within one session_scope and the ordering would silently fall back
+        # to the id tiebreak instead of exercising creation order.
+        with session_scope(session_factory) as session:
+            first = ExperimentRepository(session).create(
+                pipeline_config={"retriever": "dense"}, dataset_ref="a.json"
+            )
+            first_id = first.id
+
+        with session_scope(session_factory) as session:
+            second = ExperimentRepository(session).create(
+                pipeline_config={"retriever": "bm25"}, dataset_ref="b.json"
+            )
+            second_id = second.id
+
+        with session_scope(session_factory) as session:
+            listed = ExperimentRepository(session).list()
+            assert [experiment.id for experiment in listed] == [second_id, first_id]
+
+    def test_count(self, session_factory: sessionmaker[Session]) -> None:
+        with session_scope(session_factory) as session:
+            repo = ExperimentRepository(session)
+            repo.create(pipeline_config={"retriever": "dense"}, dataset_ref="a.json")
+            repo.create(pipeline_config={"retriever": "bm25"}, dataset_ref="b.json")
+
+        with session_scope(session_factory) as session:
+            assert ExperimentRepository(session).count() == 2
+
+    def test_record_and_read_back_an_evaluation(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        metrics = {
+            "recall_at_10": 0.788,
+            "precision_at_10": 0.405,
+            "mrr": 0.886,
+            "ndcg_at_10": 0.759,
+        }
+        with session_scope(session_factory) as session:
+            repo = ExperimentRepository(session)
+            experiment = repo.create(pipeline_config={"retriever": "hybrid"}, dataset_ref="a.json")
+            repo.record_evaluation(experiment.id, metrics=metrics)
+            experiment_id = experiment.id
+
+        with session_scope(session_factory) as session:
+            evaluation = ExperimentRepository(session).get_evaluation(experiment_id)
+            assert evaluation is not None
+            assert evaluation.metrics == metrics
+
+    def test_an_unevaluated_experiment_has_no_evaluation(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        with session_scope(session_factory) as session:
+            experiment = ExperimentRepository(session).create(
+                pipeline_config={"retriever": "dense"}, dataset_ref="a.json"
+            )
+            experiment_id = experiment.id
+
+        with session_scope(session_factory) as session:
+            assert ExperimentRepository(session).get_evaluation(experiment_id) is None
+
+    def test_deleting_an_experiment_cascades_to_its_evaluation(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        """Foreign-key CASCADE, not orphaned rows -- an evaluation with no
+        experiment is meaningless and would never be reachable through the API."""
+        with session_scope(session_factory) as session:
+            repo = ExperimentRepository(session)
+            experiment = repo.create(pipeline_config={"retriever": "dense"}, dataset_ref="a.json")
+            repo.record_evaluation(experiment.id, metrics={"recall_at_10": 1.0})
+            experiment_id = experiment.id
+
+        with session_scope(session_factory) as session:
+            session.execute(
+                text("DELETE FROM experiment WHERE id = :id"), {"id": str(experiment_id)}
+            )
+
+        with session_scope(session_factory) as session:
+            assert ExperimentRepository(session).get_evaluation(experiment_id) is None
+
+    def test_a_second_evaluation_for_the_same_experiment_is_rejected(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        """``evaluation.experiment_id`` is unique -- the constraint enforcing
+        the 1:1 relationship system_design_document.md §8 specifies."""
+        with session_scope(session_factory) as session:
+            repo = ExperimentRepository(session)
+            experiment = repo.create(pipeline_config={"retriever": "dense"}, dataset_ref="a.json")
+            repo.record_evaluation(experiment.id, metrics={"recall_at_10": 1.0})
+            experiment_id = experiment.id
+
+        with pytest.raises(IntegrityError), session_scope(session_factory) as session:
+            ExperimentRepository(session).record_evaluation(
+                experiment_id, metrics={"recall_at_10": 0.5}
+            )

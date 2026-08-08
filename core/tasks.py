@@ -25,22 +25,29 @@ from pathlib import Path
 
 from core.db import models
 from core.db.session import build_engine, build_session_factory
+from core.evaluation.experiment import run_retrieval_experiment
+from core.evaluation.metrics import DEFAULT_K
 from core.jobs import JobResult, JobService, build_queue
 from core.services import (
     AppSettings,
     build_comparison_crew,
     build_ingestion_service,
+    build_retriever,
     build_review_crew,
+    unit_of_work,
 )
 
 __all__ = [
     "COMPARE_TASK",
+    "EXPERIMENT_TASK",
     "INGEST_TASK",
     "REVIEW_TASK",
     "build_job_service",
     "compare_detail",
+    "experiment_detail",
     "ingest_paper",
     "review_detail",
+    "run_experiment",
     "run_literature_review",
     "run_paper_comparison",
 ]
@@ -55,6 +62,9 @@ REVIEW_TASK = "core.tasks.run_literature_review"
 
 COMPARE_TASK = "core.tasks.run_paper_comparison"
 """Dotted path for the paper comparison, likewise."""
+
+EXPERIMENT_TASK = "core.tasks.run_experiment"
+"""Dotted path for the evaluation experiment, likewise."""
 
 
 def build_job_service(settings: AppSettings | None = None) -> JobService:
@@ -199,4 +209,73 @@ def compare_detail(paper_ids: list[str], focus: str | None) -> dict[str, str]:
     detail = {"kind": models.JobType.COMPARISON.value, "papers": ", ".join(paper_ids)}
     if focus is not None:
         detail["focus"] = focus
+    return detail
+
+
+def run_experiment(
+    job_id: str,
+    pipeline_config: dict[str, str | None],
+    dataset_ref: str | None = None,
+    k: int = DEFAULT_K,
+) -> str:
+    """Score a retrieval strategy against a benchmark, reporting on the job.
+
+    Retrieval only (v1 scope, :mod:`core.evaluation.experiment`) -- the config
+    a retriever is built from, applied as overrides on top of the process's
+    own :class:`~core.services.AppSettings` so unrelated settings (database,
+    Chroma directory) still come from the environment rather than the request.
+
+    Args:
+        job_id: The job row to update, as a string -- RQ serializes arguments.
+        pipeline_config: Overrides for ``AppSettings``, e.g.
+            ``{"retriever": "hybrid", "reranker": None}``. Recorded verbatim
+            on the ``Experiment`` row regardless of what it does here.
+        dataset_ref: Path to a benchmark JSON file. ``None`` uses the default
+            retrieval benchmark.
+        k: Depth every metric is computed at.
+
+    Returns:
+        The experiment id, as a string. RQ keeps this as the job's return
+        value; the durable copy is the ``result_ref`` written below -- an
+        experiment is an entity with its own home
+        (``GET /v1/experiments/{id}``), unlike a literature review or
+        comparison, which store a document instead.
+
+    Raises:
+        Exception: Whatever scoring raised, after recording it. Re-raised so
+            RQ moves the job to its own failed registry rather than believing
+            the work succeeded.
+    """
+    identifier = uuid.UUID(job_id)
+    jobs = build_job_service()
+    jobs.mark_running(identifier)
+    try:
+        settings = AppSettings().model_copy(update=pipeline_config)
+        retriever = build_retriever(settings)
+        experiment = run_retrieval_experiment(
+            retriever,
+            unit_of_work(),
+            pipeline_config=pipeline_config,
+            dataset_ref=dataset_ref,
+            k=k,
+        )
+    except Exception as error:
+        jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
+        raise
+    jobs.mark_succeeded(identifier, result_ref=str(experiment.id))
+    return str(experiment.id)
+
+
+def experiment_detail(
+    pipeline_config: dict[str, str | None], dataset_ref: str | None
+) -> dict[str, str]:
+    """The ``detail`` an experiment job carries, so a caller polling knows what it is."""
+    detail = {
+        "kind": models.JobType.EXPERIMENT.value,
+        "retriever": str(pipeline_config.get("retriever") or ""),
+    }
+    if pipeline_config.get("reranker"):
+        detail["reranker"] = str(pipeline_config["reranker"])
+    if dataset_ref:
+        detail["dataset"] = dataset_ref
     return detail

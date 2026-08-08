@@ -17,7 +17,12 @@ from contextlib import contextmanager
 from typing import cast
 
 from core.chunking.chunk import Chunk, make_chunk_id
-from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
+from core.db.repositories import (
+    ChunkRepository,
+    ExperimentRepository,
+    IndexVersionRepository,
+    PaperRepository,
+)
 from core.db.unit_of_work import UnitOfWork
 from core.parser.document import SectionKind
 from core.retrieval.corpus import LexicalIndex
@@ -69,6 +74,7 @@ class FakeUnitOfWork:
             papers=cast(PaperRepository, None),
             chunks=self.chunks,
             index_versions=cast(IndexVersionRepository, None),
+            experiments=cast(ExperimentRepository, None),
         )
 
 

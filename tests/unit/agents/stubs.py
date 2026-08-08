@@ -25,7 +25,12 @@ from core.agents.retrieval import RetrievalAgent
 from core.agents.state import Finding
 from core.chunking.chunk import Chunk, make_chunk_id
 from core.db import models
-from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
+from core.db.repositories import (
+    ChunkRepository,
+    ExperimentRepository,
+    IndexVersionRepository,
+    PaperRepository,
+)
 from core.db.unit_of_work import UnitOfWork
 from core.llm.base import LLMProvider
 from core.parser.document import Document, SectionKind
@@ -310,4 +315,5 @@ class FakeUnitOfWork:
             papers=self.papers,
             chunks=cast(ChunkRepository, None),
             index_versions=cast(IndexVersionRepository, None),
+            experiments=cast(ExperimentRepository, None),
         )

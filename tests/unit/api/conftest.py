@@ -19,11 +19,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import TypeVar, cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langchain_core.language_models.chat_models import BaseChatModel
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from api.config import ApiSettings
@@ -32,6 +34,7 @@ from api.dependencies import (
     get_app_settings,
     get_engine,
     get_job_service,
+    get_judge,
     get_unit_of_work,
     get_vector_store,
 )
@@ -39,11 +42,18 @@ from api.main import create_app
 from core.chunking.chunk import Chunk as DomainChunk
 from core.chunking.chunk import make_chunk_id
 from core.db import models
-from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
+from core.db.repositories import (
+    ChunkRepository,
+    ExperimentRepository,
+    IndexVersionRepository,
+    PaperRepository,
+)
 from core.db.unit_of_work import UnitOfWork
+from core.evaluation.generation import ClaimJudgement, FaithfulnessJudgement, RelevanceJudgement
 from core.generation.answer import Answer
 from core.generation.citations import extract_citations
 from core.jobs import JobRecord
+from core.llm.base import LLMProvider
 from core.parser.document import Document, SectionKind
 from core.retrieval.vector_store.base import SearchResult
 from core.services import AppSettings
@@ -52,6 +62,7 @@ from core.trace import TraceEvent
 API_KEY = "test-key"
 CHECKSUM = "a" * 64
 _NO_SESSION = cast(Session, None)
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 
 def make_paper(
@@ -178,12 +189,57 @@ class FakeChunkRepository(ChunkRepository):
         return len([c for c in self.chunks if c.paper_id == paper_id])
 
 
+class FakeExperimentRepository(ExperimentRepository):
+    """An in-memory ``experiment``/``evaluation`` table."""
+
+    def __init__(self) -> None:
+        super().__init__(_NO_SESSION)
+        self.experiments: dict[uuid.UUID, models.Experiment] = {}
+        self.evaluations: dict[uuid.UUID, models.Evaluation] = {}
+
+    def create(self, *, pipeline_config: dict[str, object], dataset_ref: str) -> models.Experiment:
+        experiment = models.Experiment(
+            id=uuid.uuid4(),
+            pipeline_config=pipeline_config,
+            dataset_ref=dataset_ref,
+            created_at=datetime.now(UTC),
+        )
+        self.experiments[experiment.id] = experiment
+        return experiment
+
+    def get(self, experiment_id: uuid.UUID) -> models.Experiment | None:
+        return self.experiments.get(experiment_id)
+
+    def list(self, *, limit: int = 20, offset: int = 0) -> list[models.Experiment]:
+        ordered = sorted(self.experiments.values(), key=lambda e: e.created_at, reverse=True)
+        return ordered[offset : offset + limit]
+
+    def count(self) -> int:
+        return len(self.experiments)
+
+    def record_evaluation(
+        self, experiment_id: uuid.UUID, *, metrics: dict[str, float]
+    ) -> models.Evaluation:
+        evaluation = models.Evaluation(
+            id=uuid.uuid4(),
+            experiment_id=experiment_id,
+            metrics=metrics,
+            created_at=datetime.now(UTC),
+        )
+        self.evaluations[experiment_id] = evaluation
+        return evaluation
+
+    def get_evaluation(self, experiment_id: uuid.UUID) -> models.Evaluation | None:
+        return self.evaluations.get(experiment_id)
+
+
 class FakeUnitOfWork:
     """One persistent set of fake repositories, reopened per transaction."""
 
     def __init__(self) -> None:
         self.papers = FakePaperRepository()
         self.chunks = FakeChunkRepository()
+        self.experiments = FakeExperimentRepository()
         self.transactions = 0
 
     @contextmanager
@@ -193,6 +249,7 @@ class FakeUnitOfWork:
             papers=self.papers,
             chunks=self.chunks,
             index_versions=cast(IndexVersionRepository, None),
+            experiments=self.experiments,
         )
 
 
@@ -255,6 +312,54 @@ class StubEngine:
         return self._answer
 
 
+class StubJudge(LLMProvider):
+    """Scores every claim supported and every answer fully relevant, unless
+    told otherwise. A canned responder rather than a scripted queue
+    (``ScriptedProvider``, ``tests/unit/agents/stubs.py``): this is a harness
+    default many unrelated tests call once each, and a queue that raises on
+    exhaustion is the wrong shape for that -- tests that care about a specific
+    score construct their own instance instead.
+    """
+
+    def __init__(self, *, supported: bool = True, grade: int = 2) -> None:
+        self._supported = supported
+        self._grade = grade
+        self.calls: list[tuple[str, type]] = []
+
+    @property
+    def name(self) -> str:
+        return "stub-judge"
+
+    @property
+    def model_id(self) -> str:
+        return "stub"
+
+    @property
+    def supports_tools(self) -> bool:
+        return False
+
+    @property
+    def chat_model(self) -> BaseChatModel:  # pragma: no cover - never reached
+        raise AssertionError("The judge must go through structured(), not chat_model.")
+
+    def validate(self) -> None:
+        return None
+
+    def structured(
+        self, prompt: str, schema: type[SchemaT], *, system: str | None = None
+    ) -> SchemaT:
+        self.calls.append((prompt, schema))
+        if schema is FaithfulnessJudgement:
+            built: BaseModel = FaithfulnessJudgement(
+                claims=[ClaimJudgement(claim="stub claim", supported=self._supported)]
+            )
+        elif schema is RelevanceJudgement:
+            built = RelevanceJudgement(grade=self._grade)
+        else:  # pragma: no cover
+            raise AssertionError(f"StubJudge was asked for an unexpected schema: {schema}")
+        return cast(SchemaT, built)
+
+
 @dataclass
 class Harness:
     """The application under test, with handles on everything it depends on."""
@@ -264,6 +369,7 @@ class Harness:
     uow: FakeUnitOfWork
     jobs: FakeJobService
     engine: StubEngine
+    judge: StubJudge
     vector_store: FakeVectorStore
     settings: ApiSettings
 
@@ -282,6 +388,7 @@ def build_harness(settings: ApiSettings) -> Iterator[Harness]:
     uow = FakeUnitOfWork()
     jobs = FakeJobService()
     engine = StubEngine()
+    judge = StubJudge()
     store = FakeVectorStore()
     app_settings = AppSettings()
 
@@ -293,6 +400,7 @@ def build_harness(settings: ApiSettings) -> Iterator[Harness]:
     app.dependency_overrides[get_unit_of_work] = lambda: uow
     app.dependency_overrides[get_job_service] = lambda: jobs
     app.dependency_overrides[get_engine] = lambda: engine
+    app.dependency_overrides[get_judge] = lambda: judge
     app.dependency_overrides[get_vector_store] = lambda: store
 
     with TestClient(app) as client:
@@ -303,6 +411,7 @@ def build_harness(settings: ApiSettings) -> Iterator[Harness]:
             uow=uow,
             jobs=jobs,
             engine=engine,
+            judge=judge,
             vector_store=store,
             settings=settings,
         )

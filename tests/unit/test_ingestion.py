@@ -24,7 +24,12 @@ from sqlalchemy.orm import Session
 from core.chunking.chunk import Chunk, make_chunk_id
 from core.chunking.chunker import Chunker
 from core.db import models
-from core.db.repositories import ChunkRepository, IndexVersionRepository, PaperRepository
+from core.db.repositories import (
+    ChunkRepository,
+    ExperimentRepository,
+    IndexVersionRepository,
+    PaperRepository,
+)
 from core.db.unit_of_work import UnitOfWork
 from core.ingestion import IngestionService
 from core.parser.document import Document, Page, PaperMetadata, Section, SectionKind, TextBlock
@@ -228,6 +233,7 @@ class FakeUnitOfWork:
             papers=self.papers,
             chunks=self.chunks,
             index_versions=self.index_versions,
+            experiments=cast(ExperimentRepository, None),
         )
 
 

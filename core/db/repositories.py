@@ -29,7 +29,13 @@ from core.chunking.chunk import Chunk
 from core.db import models
 from core.parser.document import Document
 
-__all__ = ["ChunkRepository", "IndexVersionRepository", "JobRepository", "PaperRepository"]
+__all__ = [
+    "ChunkRepository",
+    "ExperimentRepository",
+    "IndexVersionRepository",
+    "JobRepository",
+    "PaperRepository",
+]
 
 
 class PaperRepository:
@@ -386,3 +392,66 @@ class JobRepository:
             job.completed_at = datetime.now(UTC)
         self._session.flush()
         return job
+
+
+class ExperimentRepository:
+    """Reads and writes ``experiment`` and ``evaluation`` rows.
+
+    One repository for both, not two: the two tables are always created
+    together in a single run (see :mod:`core.evaluation.experiment`) and never
+    independently, so splitting them would only add a second constructor call
+    every caller has to make in lockstep with the first.
+    """
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def create(self, *, pipeline_config: dict[str, Any], dataset_ref: str) -> models.Experiment:
+        """Insert an experiment, before it has been scored.
+
+        Args:
+            pipeline_config: Recorded verbatim -- see
+                :class:`~core.db.models.Experiment` on why this is inline
+                JSONB rather than a foreign key.
+            dataset_ref: Path to the benchmark file scored against.
+        """
+        experiment = models.Experiment(pipeline_config=pipeline_config, dataset_ref=dataset_ref)
+        self._session.add(experiment)
+        self._session.flush()
+        return experiment
+
+    def get(self, experiment_id: uuid.UUID) -> models.Experiment | None:
+        """Return an experiment by id, or ``None``."""
+        return self._session.get(models.Experiment, experiment_id)
+
+    def list(self, *, limit: int = 20, offset: int = 0) -> list[models.Experiment]:
+        """Return a page of experiments, newest first. See ``PaperRepository.list``
+        on why the ordering includes ``id`` as a tiebreak."""
+        return list(
+            self._session.scalars(
+                select(models.Experiment)
+                .order_by(models.Experiment.created_at.desc(), models.Experiment.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+
+    def count(self) -> int:
+        """Return how many experiments exist, for a paginated response's total."""
+        return self._session.scalar(select(func.count()).select_from(models.Experiment)) or 0
+
+    def record_evaluation(
+        self, experiment_id: uuid.UUID, *, metrics: dict[str, Any]
+    ) -> models.Evaluation:
+        """Score an experiment. One call per experiment -- see
+        :class:`~core.db.models.Evaluation` on why ``experiment_id`` is unique."""
+        evaluation = models.Evaluation(experiment_id=experiment_id, metrics=metrics)
+        self._session.add(evaluation)
+        self._session.flush()
+        return evaluation
+
+    def get_evaluation(self, experiment_id: uuid.UUID) -> models.Evaluation | None:
+        """Return the evaluation for an experiment, or ``None`` if not yet scored."""
+        return self._session.scalar(
+            select(models.Evaluation).where(models.Evaluation.experiment_id == experiment_id)
+        )

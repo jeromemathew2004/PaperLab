@@ -30,8 +30,9 @@ from api.config import ApiSettings
 from core.db.unit_of_work import UnitOfWorkFactory
 from core.engine import RAGEngine
 from core.jobs import JobService, build_queue
+from core.llm.base import LLMProvider
 from core.retrieval.vector_store.base import VectorStore
-from core.services import AppSettings, build_engine, build_vector_store
+from core.services import AppSettings, build_engine, build_heavy_provider, build_vector_store
 from core.services import session_factory as core_session_factory
 from core.services import unit_of_work as core_unit_of_work
 
@@ -40,11 +41,13 @@ __all__ = [
     "AppSettingsDep",
     "EngineDep",
     "JobServiceDep",
+    "JudgeDep",
     "UnitOfWorkDep",
     "get_api_settings",
     "get_app_settings",
     "get_engine",
     "get_job_service",
+    "get_judge",
     "get_session_factory",
     "get_unit_of_work",
     "get_vector_store",
@@ -102,8 +105,22 @@ def get_engine() -> RAGEngine:
     return build_engine(get_app_settings())
 
 
+def get_judge() -> LLMProvider:
+    """The model that scores Faithfulness/Answer Relevance (``core.evaluation.generation``).
+
+    Not cached, for the same reason ``get_engine`` is not: cheap to assemble on
+    top of already-cached providers, and per-request construction is what lets
+    a future per-request override work without a process restart. Always the
+    heavy tier -- confirmed live that the light tier is unreliable at
+    Faithfulness judging specifically, not merely assumed from ADR-0011's other
+    findings (see the module docstring of ``core.evaluation.generation``).
+    """
+    return build_heavy_provider(get_app_settings())
+
+
 ApiSettingsDep = Annotated[ApiSettings, Depends(get_api_settings)]
 AppSettingsDep = Annotated[AppSettings, Depends(get_app_settings)]
 EngineDep = Annotated[RAGEngine, Depends(get_engine)]
 JobServiceDep = Annotated[JobService, Depends(get_job_service)]
+JudgeDep = Annotated[LLMProvider, Depends(get_judge)]
 UnitOfWorkDep = Annotated[UnitOfWorkFactory, Depends(get_unit_of_work)]

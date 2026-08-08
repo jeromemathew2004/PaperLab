@@ -27,7 +27,7 @@ from api.dependencies import get_api_settings
 from api.exceptions.handlers import register_exception_handlers
 from api.middleware.auth import API_KEY_HEADER, ApiKeyMiddleware
 from api.middleware.rate_limit import RateLimitMiddleware
-from api.routers import compare, health, jobs, papers, query, review
+from api.routers import compare, evaluate, experiments, health, jobs, papers, query, review
 
 __all__ = ["API_PREFIX", "app", "create_app"]
 
@@ -104,6 +104,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         query.router,
         review.router,
         compare.router,
+        evaluate.router,
+        experiments.router,
         jobs.router,
     ):
         versioned.include_router(router)

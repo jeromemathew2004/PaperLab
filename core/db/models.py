@@ -8,11 +8,16 @@ portable schema against SQLite, and the real schema is exercised by the
 ``integration``-marked tests against a live Postgres (see ``tests/integration/``
 and the CI workflow).
 
-Four tables exist: the three the ingestion path needs, plus ``Job``, which
-arrived with the API's asynchronous upload. ``Citation``, ``SearchLog``,
-``PipelineConfiguration``, ``Experiment``, ``Evaluation``, ``Dataset`` and
-``PromptTemplate`` are specified in ``system_design_document.md`` §8 and arrive
-with the features that use them.
+Six tables exist now: the three the ingestion path needs, ``Job`` (the API's
+asynchronous upload), and ``Experiment``/``Evaluation`` (Days 20-21's
+evaluation harness). ``Citation``, ``SearchLog``, ``PipelineConfiguration``,
+``Dataset`` and ``PromptTemplate`` are specified in
+``system_design_document.md`` §8 and arrive with the features that use them --
+``Experiment.pipeline_config``/``dataset_ref`` deliberately do *not* normalise
+into ``PipelineConfiguration``/``Dataset`` tables yet (see ``Experiment``'s own
+docstring): nothing today queries across experiments by config, and building
+that normalisation speculatively is exactly what ``core.evaluation``'s modules
+have already been avoiding.
 """
 
 from __future__ import annotations
@@ -42,6 +47,8 @@ from core.parser.document import SectionKind
 __all__ = [
     "Base",
     "Chunk",
+    "Evaluation",
+    "Experiment",
     "IndexVersion",
     "Job",
     "JobStatus",
@@ -311,3 +318,78 @@ class Job(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Experiment(Base):
+    """A pipeline-configuration run, scored against a labelled benchmark.
+
+    ``pipeline_config`` and ``dataset_ref`` are inline rather than
+    foreign-keyed to separate ``PipelineConfiguration``/``Dataset`` tables the
+    way ``system_design_document.md`` §8 originally specifies. Nothing in this
+    codebase queries across experiments by configuration yet -- there is no
+    dashboard, ``frontend/`` is still scaffolded -- so normalising for that
+    now would be exactly the speculative abstraction ``core.evaluation``'s own
+    modules have consistently avoided. Postgres can still filter/group on
+    JSONB fields if that need arrives before the normalised tables do; this
+    does not foreclose them, it just does not pre-build them unused.
+    """
+
+    __tablename__ = "experiment"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+
+    pipeline_config: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """What was run -- e.g. ``{"retriever": "hybrid", "reranker": null}``.
+    Recorded verbatim from the request, not normalised, so a run is always
+    traceable to its exact configuration even before any table exists to
+    query across many."""
+
+    dataset_ref: Mapped[str] = mapped_column(Text)
+    """Path to the benchmark JSON file scored against, e.g.
+    ``benchmarks/retrieval/v1.json``. A plain path rather than a foreign key
+    into a ``Dataset`` table for the same reason as ``pipeline_config`` --
+    the dataset already carries its own version
+    (:class:`~core.evaluation.benchmark.RetrievalBenchmark.schema_version`)."""
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    evaluation: Mapped[Evaluation | None] = relationship(
+        back_populates="experiment",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Evaluation(Base):
+    """The metrics attached to one experiment (1:1, ``system_design_document.md`` §8).
+
+    A separate table from ``Experiment`` rather than a column on it: the two
+    are conceptually distinct (what was run, versus how it scored), and
+    ``GET /v1/experiments/{id}/evaluation`` is its own route because of that
+    distinction, not despite it.
+    """
+
+    __tablename__ = "evaluation"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+
+    experiment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    """``unique=True`` is what makes this 1:1 rather than 1:many -- a second
+    evaluation for one experiment is a bug, not a re-run (a re-run is a new
+    ``Experiment`` row)."""
+
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """Flat metric name to value, e.g. ``{"recall_at_10": 0.788, "mrr":
+    0.886}``. Keys name their own depth (``_at_10``) rather than relying on a
+    sibling column, so the blob reads correctly even in isolation from the
+    row that produced it. v1 holds only the deterministic retrieval metrics
+    from :mod:`core.evaluation.metrics`; a stochastic metric (Faithfulness,
+    Answer Relevance) would need ``{"mean": ..., "std": ..., "n": ...}``
+    per ``PRD.md`` §9, not a bare float -- deferred with the generation-metrics
+    experiment type itself, see :mod:`core.evaluation.experiment`."""
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    experiment: Mapped[Experiment] = relationship(back_populates="evaluation")
