@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChatCircleDots } from "@phosphor-icons/react";
 import { useChat, type ChatMessage } from "@/hooks/use-chat";
 import type { Citation } from "@/lib/types";
+import { CompareJobWatcher } from "./compare-job-watcher";
 import { Composer } from "./composer";
 import { MessageThread } from "./message-thread";
 import { ReadingPanel } from "./reading-panel";
@@ -11,7 +12,17 @@ import { ReviewJobWatcher } from "./review-job-watcher";
 import { SourcePanel } from "./source-panel";
 
 export function ChatPanel() {
-  const { messages, send, requestReview, pendingReviews, settleReview, isStreaming } = useChat();
+  const {
+    messages,
+    send,
+    requestReview,
+    pendingReviews,
+    settleReview,
+    requestComparison,
+    pendingCompares,
+    settleCompare,
+    isStreaming,
+  } = useChat();
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
   const [expandedMessage, setExpandedMessage] = useState<ChatMessage | null>(null);
   const isEmpty = messages.length === 0;
@@ -20,6 +31,9 @@ export function ChatPanel() {
     <div className="flex flex-1 flex-col overflow-hidden">
       {pendingReviews.map(({ jobId, assistantId }) => (
         <ReviewJobWatcher key={jobId} jobId={jobId} assistantId={assistantId} onSettled={settleReview} />
+      ))}
+      {pendingCompares.map(({ jobId, assistantId }) => (
+        <CompareJobWatcher key={jobId} jobId={jobId} assistantId={assistantId} onSettled={settleCompare} />
       ))}
 
       {isEmpty ? (
@@ -32,7 +46,13 @@ export function ChatPanel() {
             </p>
           </div>
           <div className="w-full max-w-2xl">
-            <Composer onSend={send} onRequestReview={requestReview} disabled={isStreaming} standalone />
+            <Composer
+              onSend={send}
+              onRequestReview={requestReview}
+              onRequestCompare={requestComparison}
+              disabled={isStreaming}
+              standalone
+            />
           </div>
         </div>
       ) : (
@@ -42,7 +62,12 @@ export function ChatPanel() {
             onSelectCitation={setSelectedCitation}
             onExpand={setExpandedMessage}
           />
-          <Composer onSend={send} onRequestReview={requestReview} disabled={isStreaming} />
+          <Composer
+            onSend={send}
+            onRequestReview={requestReview}
+            onRequestCompare={requestComparison}
+            disabled={isStreaming}
+          />
         </>
       )}
 

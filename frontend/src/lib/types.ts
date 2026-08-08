@@ -155,7 +155,9 @@ export interface LiteratureReviewRequest {
   max_papers?: number | null;
 }
 
-export interface ReviewPaperContribution {
+/** One paper's share of a review or comparison -- the same shape either way,
+ * since both fan out a `RetrievalAgent` per paper via `core.agents.papers`. */
+export interface PaperContribution {
   checksum: string;
   title: string | null;
   authors: string[];
@@ -165,7 +167,9 @@ export interface ReviewPaperContribution {
   error: string | null;
 }
 
-export interface ReviewCritique {
+/** A critique agent's check of a synthesis, shared by review and comparison
+ * (`core.agents.critique.Critique`). */
+export interface Critique {
   supported: boolean;
   unsupported_claims: string[];
   invented_markers: number[];
@@ -181,7 +185,30 @@ export interface LiteratureReviewPayload {
   contradictions: string[];
   methodology_comparison: string;
   partial: boolean;
-  papers: ReviewPaperContribution[];
+  papers: PaperContribution[];
   citations: Citation[];
-  critique: ReviewCritique | null;
+  critique: Critique | null;
+}
+
+// --- Paper comparison ---------------------------------------------------
+
+export interface ComparisonRequest {
+  paper_ids: string[];
+  focus?: string | null;
+}
+
+/** The `payload` half of a comparison job's result envelope, mirroring
+ * `core.agents.compare.PaperComparison.to_payload`. */
+export interface ComparisonPayload {
+  focus: string;
+  overview: string;
+  methods: string;
+  results: string;
+  conclusions: string;
+  agreements: string[];
+  disagreements: string[];
+  partial: boolean;
+  papers: PaperContribution[];
+  citations: Citation[];
+  critique: Critique | null;
 }

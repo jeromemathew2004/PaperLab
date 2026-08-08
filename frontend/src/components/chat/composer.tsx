@@ -8,21 +8,24 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Plus, Stack, X } from "@phosphor-icons/react";
+import { ArrowUp, Plus, Scales, Stack, X } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { useUploadJobs } from "@/hooks/use-upload-jobs";
 import { cn } from "@/lib/utils";
+import { CompareDialog } from "./compare-dialog";
 
 const MAX_HEIGHT_PX = 160;
 
 export function Composer({
   onSend,
   onRequestReview,
+  onRequestCompare,
   disabled,
   standalone = false,
 }: {
   onSend: (question: string) => void;
   onRequestReview: (topic: string) => void;
+  onRequestCompare: (papers: { id: string; title: string | null }[], focus?: string) => void;
   disabled: boolean;
   /** Renders just the input field, unwrapped -- for the centered empty
    * state, where the surrounding layout already handles placement, instead
@@ -32,6 +35,7 @@ export function Composer({
   const [value, setValue] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
+  const [compareDialogOpen, setCompareDialogOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { startUpload, isUploading } = useUploadJobs();
@@ -164,6 +168,16 @@ export function Composer({
           >
             <Stack size={16} weight="bold" />
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setCompareDialogOpen(true)}
+            aria-label="Compare papers"
+            className="rounded-full"
+          >
+            <Scales size={16} weight="bold" />
+          </Button>
         </div>
         <Button
           type="button"
@@ -185,11 +199,16 @@ export function Composer({
     </p>
   );
 
+  const compareDialog = (
+    <CompareDialog open={compareDialogOpen} onOpenChange={setCompareDialogOpen} onCompare={onRequestCompare} />
+  );
+
   if (standalone) {
     return (
       <div>
         {field}
         {disclaimer}
+        {compareDialog}
       </div>
     );
   }
@@ -198,6 +217,7 @@ export function Composer({
     <div className="px-6 pb-5">
       {field}
       {disclaimer}
+      {compareDialog}
     </div>
   );
 }

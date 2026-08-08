@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import { ArrowsOutSimple, Stack, WarningCircle } from "@phosphor-icons/react";
+import { ArrowsOutSimple, Scales, Stack, WarningCircle } from "@phosphor-icons/react";
 import type { ChatMessage } from "@/hooks/use-chat";
 import type { Citation } from "@/lib/types";
 import { MessageText } from "./message-text";
@@ -45,11 +45,13 @@ export function AssistantMessage({
   }
 
   if (message.status === "streaming" && message.text.length === 0) {
-    return (
-      <TypingIndicator
-        label={message.kind === "review" ? "Researching across your papers…" : undefined}
-      />
-    );
+    const label =
+      message.kind === "review"
+        ? "Researching across your papers…"
+        : message.kind === "compare"
+          ? "Comparing papers…"
+          : undefined;
+    return <TypingIndicator label={label} />;
   }
 
   return (
@@ -63,18 +65,31 @@ export function AssistantMessage({
           )}
         </div>
       )}
+      {message.compare && (
+        <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-verified-ink">
+          <Scales size={12} weight="bold" />
+          Paper comparison
+          {message.compare.partial && (
+            <span className="text-mist">· partial, some papers were skipped</span>
+          )}
+        </div>
+      )}
       <MessageText text={message.text} citations={message.citations} onSelectCitation={onSelectCitation} />
       {message.status === "done" && (
         <button
           type="button"
           onClick={() => onExpand(message)}
           aria-label={
-            message.review ? "Open the full literature review" : "Open this answer in the reading panel"
+            message.review
+              ? "Open the full literature review"
+              : message.compare
+                ? "Open the full paper comparison"
+                : "Open this answer in the reading panel"
           }
           className="mt-1.5 inline-flex items-center gap-1 text-xs text-mist opacity-50 transition-opacity hover:text-ink focus-visible:opacity-100 focus-visible:outline-none group-hover:opacity-100"
         >
           <ArrowsOutSimple size={12} weight="regular" />
-          {message.review ? "Open full review" : "Open in panel"}
+          {message.review ? "Open full review" : message.compare ? "Open full comparison" : "Open in panel"}
         </button>
       )}
     </div>
