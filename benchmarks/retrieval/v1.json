@@ -8,6 +8,81 @@
   },
   "papers": [
     {
+      "checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "chunk_count": 62
+    },
+    {
+      "checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "title": "FlashAttention: Fast and Memory-Eﬃcient Exact Attention with IO-Awareness",
+      "chunk_count": 96
+    },
+    {
+      "checksum": "9126cf3b930fd7be2de6248f82565c9b970482eb063bdc30be8c1b29c86b2167",
+      "title": "Bigtable: A Distributed Storage System for Structured Data",
+      "chunk_count": 76
+    },
+    {
+      "checksum": "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978",
+      "title": "SELF -RAG: L EARNING TO RETRIEVE , G ENERATE , AND CRITIQUE THROUGH SELF -R EFLECTION",
+      "chunk_count": 110
+    },
+    {
+      "checksum": "33a4e757c19d6ea8d3cca8958fce8fe405e290272e135c99ee66065c775d5bd1",
+      "title": "QL ORA: Efficient Finetuning of Quantized LLMs",
+      "chunk_count": 77
+    },
+    {
+      "checksum": "dfbac4e7035344b305c947481f2e7e8a02f7a24a563917eb6e47f6591d14c5ae",
+      "title": "Mistral 7B",
+      "chunk_count": 24
+    },
+    {
+      "checksum": "ae84cc48ff0005c5a79e095039e54e91dce5c116f65746e1593e819d21830ce9",
+      "title": "MapReduce: Simpli\u0002ed Data Processing on Large Clusters",
+      "chunk_count": 73
+    },
+    {
+      "checksum": "e9a0d3128767db616085dc0f4e6e455e672e89af823e8ed1282793682787395a",
+      "title": "LORA: L OW-R ANK ADAPTATION OF LARGE LAN- GUAGE MODELS",
+      "chunk_count": 77
+    },
+    {
+      "checksum": "90137160c57217953d5f61857e64ca58e85f06e1b13b4f475c918b1b582b9771",
+      "title": "ImageNet Classification with Deep Convolutional Neural Networks",
+      "chunk_count": 42
+    },
+    {
+      "checksum": "97fd272f1fdfc18677462d0292f5fbf26ca86b4d1b485c2dba03269b643a0e83",
+      "title": "Language Models are Few-Shot Learners",
+      "chunk_count": 265
+    },
+    {
+      "checksum": "5cacd624cd7bfd37e3d22e04d8c2e347a49579d2927dbb06f40a89c0bcd40bd4",
+      "title": "Dynamo: Amazon’s Highly Available Key-value Store",
+      "chunk_count": 116
+    },
+    {
+      "checksum": "3e67fc1a9977715acf722d85f0b7d124b03715e975f6310a4d6c12094190912f",
+      "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+      "chunk_count": 54
+    },
+    {
+      "checksum": "51b5de45eb0b558b19c3affe49503cff50cb170a32de602983d6e2ec286942a7",
+      "title": "Deep Residual Learning for Image Recognition",
+      "chunk_count": 49
+    },
+    {
+      "checksum": "2e487d9b96e3c2e5e286d843e98a066adc0442faa3a6e8ddbd1771221bf9ae14",
+      "title": "ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT",
+      "chunk_count": 70
+    },
+    {
+      "checksum": "7d9f878c23b460e4566aa4ec9201b1abfb3b8faefb2b1356e411cb90fef72a12",
+      "title": "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models",
+      "chunk_count": 149
+    },
+    {
       "checksum": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
       "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
       "chunk_count": 57
@@ -457,6 +532,930 @@
         },
         {
           "chunk_id": "bdfaa68d8984f0dc-0016",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0016",
+      "text": "What is one advantage of hybrid models that combine parametric memory with retrieval-based memory over purely parametric language models?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0003",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0003",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0038",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0047",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0059",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0001",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0002",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0005",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0006",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0007",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0008",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0032",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0060",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0017",
+      "text": "Which anatomical components are said to be part of the middle ear in the RAG‑S model output?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0034",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0004",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0034",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0018",
+      "text": "Which knowledge-intensive benchmark datasets did the RAG models achieve state-of-the-art results on?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0007",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0007",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0043",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0002",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0008",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0019",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0021",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0026",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0029",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0030",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0051",
+          "grade": 1
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0034",
+          "grade": 1
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0049",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0019",
+      "text": "Which model achieves the highest generation diversity as measured by the distinct‑ngram ratio, RAG‑Sequence, RAG‑Token, or BART?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0037",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0037",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0039",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0002",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0029",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0020",
+      "text": "What is the reported perplexity improvement on GPT‑2 when using FlashAttention?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0010",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0002",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0010",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0031",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0034",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0035",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0037",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0070",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0071",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0021",
+      "text": "What principle do the authors claim is missing from many near‑linear attention algorithms that could improve their wall‑clock performance?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0004",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0001",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0004",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0067",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0003",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0022",
+      "text": "What technique is used in the random write benchmark to distribute writes uniformly across the entire row space?",
+      "paper_checksum": "9126cf3b930fd7be2de6248f82565c9b970482eb063bdc30be8c1b29c86b2167",
+      "source_chunk_id": "9126cf3b930fd7be-0048",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "5cacd624cd7bfd37-0089",
+          "grade": 2
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0048",
+          "grade": 2
+        },
+        {
+          "chunk_id": "5cacd624cd7bfd37-0087",
+          "grade": 1
+        },
+        {
+          "chunk_id": "5cacd624cd7bfd37-0092",
+          "grade": 1
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0046",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0023",
+      "text": "What is the reported size of the raw click table used by Google Analytics?",
+      "paper_checksum": "9126cf3b930fd7be2de6248f82565c9b970482eb063bdc30be8c1b29c86b2167",
+      "source_chunk_id": "9126cf3b930fd7be-0055",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "9126cf3b930fd7be-0055",
+          "grade": 2
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0058",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0024",
+      "text": "Is external evidence required to complete the instruction to arrange the words 'quickly the brown fox jumped' into a grammatically correct sentence?",
+      "paper_checksum": "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978",
+      "source_chunk_id": "d9eaa1398abac0df-0099",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "d9eaa1398abac0df-0099",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0025",
+      "text": "How many retrieved documents are used for test evaluation of RAG-Token models in open-domain question answering?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0051",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0021",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0041",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0051",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0055",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0072",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0011",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0040",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0026",
+      "text": "How many top documents are retrieved for each query in the preprocessing step?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0055",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0018",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0036",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0054",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0055",
+          "grade": 2
+        },
+        {
+          "chunk_id": "2e487d9b96e3c2e5-0034",
+          "grade": 2
+        },
+        {
+          "chunk_id": "2e487d9b96e3c2e5-0038",
+          "grade": 2
+        },
+        {
+          "chunk_id": "2e487d9b96e3c2e5-0039",
+          "grade": 2
+        },
+        {
+          "chunk_id": "2e487d9b96e3c2e5-0057",
+          "grade": 2
+        },
+        {
+          "chunk_id": "3e67fc1a9977715a-0010",
+          "grade": 2
+        },
+        {
+          "chunk_id": "3e67fc1a9977715a-0035",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0040",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0011",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0013",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0040",
+          "grade": 1
+        },
+        {
+          "chunk_id": "2e487d9b96e3c2e5-0050",
+          "grade": 1
+        },
+        {
+          "chunk_id": "3e67fc1a9977715a-0023",
+          "grade": 1
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0005",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0027",
+      "text": "What is the backward pass runtime (in milliseconds) of FlashAttention for a sequence length of 8192?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0092",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0092",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0027",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0032",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0038",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0042",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0053",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0055",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0079",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0081",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0087",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0090",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0028",
+      "text": "What is the performance gap between RAG and state-of-the-art models on the FEVER 3-way classification benchmark?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0033",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0008",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0033",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0028",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0035",
+          "grade": 1
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0038",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0029",
+      "text": "What percentage of answers does the RAG model get correct when using the 2016 index for 2016 world leaders?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0040",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0040",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0038",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0030",
+      "text": "What is the backward‑pass runtime in milliseconds of FlashAttention for a sequence length of 16384?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0089",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0089",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0011",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0032",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0038",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0042",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0079",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0081",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0087",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0090",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0031",
+      "text": "What implementation technique is used to avoid repeatedly reading and writing inputs and outputs from HBM in the described algorithm?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0021",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0014",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0016",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0019",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0021",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0022",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0026",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0027",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0053",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0060",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0062",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0006",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0018",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0023",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0024",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0025",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0032",
+      "text": "Under what circumstance does the master add the root tablet to the set of unassigned tablets before starting step 4?",
+      "paper_checksum": "9126cf3b930fd7be2de6248f82565c9b970482eb063bdc30be8c1b29c86b2167",
+      "source_chunk_id": "9126cf3b930fd7be-0028",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "9126cf3b930fd7be-0027",
+          "grade": 2
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0028",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0033",
+      "text": "What data model do the authors consider too limiting for developers, and what richer model do they adopt instead?",
+      "paper_checksum": "9126cf3b930fd7be2de6248f82565c9b970482eb063bdc30be8c1b29c86b2167",
+      "source_chunk_id": "9126cf3b930fd7be-0069",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "9126cf3b930fd7be-0069",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0034",
+      "text": "What causes sea level to rise and fall twice a day?",
+      "paper_checksum": "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978",
+      "source_chunk_id": "d9eaa1398abac0df-0103",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "d9eaa1398abac0df-0102",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0103",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0035",
+      "text": "How many of the fifty U.S. states are named after an individual person?",
+      "paper_checksum": "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978",
+      "source_chunk_id": "d9eaa1398abac0df-0006",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "d9eaa1398abac0df-0005",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0006",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0007",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0023",
+          "grade": 2
+        },
+        {
+          "chunk_id": "d9eaa1398abac0df-0024",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0034",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0036",
+      "text": "How many world leaders were included in the list used to compare RAG outputs with the 2016 and 2018 Wikipedia indexes?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0038",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0038",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "q0037",
+      "text": "Which extra statistics are stored to enable blockwise softmax computation and avoid keeping O(N²) intermediate values during the backward pass?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0020",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0007",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0020",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0021",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0052",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0057",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0006",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0053",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0055",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0056",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0038",
+      "text": "Can any algorithm compute exact attention with asymptotically fewer HBM accesses than Θ(N²d/(2M)) for all SRAM sizes M in the range d ≤ M ≤ N·d?",
+      "paper_checksum": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+      "source_chunk_id": "ca7f9fda10b90fc0-0026",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0008",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0026",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0027",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0061",
+          "grade": 2
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0001",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0006",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0016",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0017",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0018",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0019",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0025",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0053",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0060",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0062",
+          "grade": 1
+        },
+        {
+          "chunk_id": "ca7f9fda10b90fc0-0063",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0039",
+      "text": "How can clients dynamically control whether Bigtable serves data from memory or from disk?",
+      "paper_checksum": "9126cf3b930fd7be2de6248f82565c9b970482eb063bdc30be8c1b29c86b2167",
+      "source_chunk_id": "9126cf3b930fd7be-0003",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "9126cf3b930fd7be-0003",
+          "grade": 2
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0004",
+          "grade": 2
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0035",
+          "grade": 2
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0016",
+          "grade": 1
+        },
+        {
+          "chunk_id": "9126cf3b930fd7be-0072",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0040",
+      "text": "Which language model showed that a single left-to-right pre-trained model can achieve strong performance on both discriminative and generative tasks?",
+      "paper_checksum": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "source_chunk_id": "23e3249e9a1e7541-0043",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "23e3249e9a1e7541-0042",
+          "grade": 2
+        },
+        {
+          "chunk_id": "23e3249e9a1e7541-0043",
+          "grade": 2
+        },
+        {
+          "chunk_id": "97fd272f1fdfc186-0045",
+          "grade": 1
+        },
+        {
+          "chunk_id": "97fd272f1fdfc186-0182",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0004",
+          "grade": 1
+        },
+        {
+          "chunk_id": "987545ffb087f1ec-0041",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "q0041",
+      "text": "How many tasks are included in the MMLU benchmark?",
+      "paper_checksum": "33a4e757c19d6ea8d3cca8958fce8fe405e290272e135c99ee66065c775d5bd1",
+      "source_chunk_id": "33a4e757c19d6ea8-0039",
+      "validated": false,
+      "notes": "",
+      "labels": [
+        {
+          "chunk_id": "33a4e757c19d6ea8-0039",
+          "grade": 2
+        },
+        {
+          "chunk_id": "33a4e757c19d6ea8-0034",
+          "grade": 1
+        },
+        {
+          "chunk_id": "97fd272f1fdfc186-0046",
           "grade": 1
         }
       ]
