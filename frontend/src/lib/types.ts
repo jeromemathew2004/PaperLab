@@ -87,6 +87,22 @@ export interface ReindexRequest {
   embedding_model?: string | null;
 }
 
+// --- Config -----------------------------------------------------------------
+
+/** What this process is configured to run, and every registered alternative
+ * -- `available` is what populates a strategy picker without a second
+ * endpoint. Mirrors `api.routers.health.ConfigResponse`. */
+export interface ConfigResponse {
+  embedding_model: string;
+  retriever: string;
+  reranker: string | null;
+  llm_provider: string;
+  llm_model: string | null;
+  pipeline: string;
+  available: Record<string, string[]>;
+  llm_providers: Record<string, boolean>;
+}
+
 // --- Jobs -------------------------------------------------------------------
 
 export interface JobResponse {
@@ -211,4 +227,33 @@ export interface ComparisonPayload {
   papers: PaperContribution[];
   citations: Citation[];
   critique: Critique | null;
+}
+
+// --- Experiments ----------------------------------------------------------
+
+export interface ExperimentRunRequest {
+  retriever: string;
+  reranker?: string | null;
+  pipeline?: string | null;
+  repeats?: number;
+  dataset?: string | null;
+  k?: number;
+}
+
+export interface Experiment {
+  id: string;
+  pipeline_config: Record<string, string | null>;
+  dataset_ref: string;
+  created_at: string;
+}
+
+/** How an experiment scored -- `metrics` mixes scalar values
+ * (`recall_at_10`, `mrr`) with per-repeat arrays for the stochastic
+ * pipeline metrics (`faithfulness_observations`, ...), keyed by name rather
+ * than a fixed shape since `k` is part of the key. Mirrors
+ * `api.schemas.experiments.EvaluationResponse`. */
+export interface Evaluation {
+  experiment_id: string;
+  metrics: Record<string, number | number[]>;
+  created_at: string;
 }
