@@ -75,7 +75,17 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Out of schedule — the CI evaluation-regression gate.
+**Last completed:** `POST /v1/papers/{id}/reindex`. Two operations behind one
+job-based endpoint (`core/reindex.py`) -- see "Not yet started" below for why
+they are not one, and why the endpoint ended up broader than
+`system_design_document.md` §7's original one-line spec (now updated to
+match). Live-verified against the real dev database: the Attention paper's
+row (title `None`, year 2014 -- the exact defect "Current position" recorded
+after Day 10) now reads `'Attention Is All You Need'`, 2017, its full author
+list, 45 chunks, `ready`; dense retrieval against its refreshed vectors still
+finds the right passage. **1201 unit tests green**, all four gates clean.
+
+**Previously:** Out of schedule — the CI evaluation-regression gate.
 `core/evaluation/regression_gate.py`, `rag benchmark export-corpus`,
 `benchmarks/retrieval/corpus_v1.json`, `benchmarks/baseline.json`, and a real
 `evaluation-gate` job in `.github/workflows/ci.yml` replacing the stub. See the
@@ -1081,8 +1091,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 1177 tests passing locally (plus all 27 `postgres`-marked tests green
-against a live PostgreSQL 18), 159 files type-checked, no lint findings.
+commit: 1201 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 161 files type-checked, no lint findings.
 
 Three more checks worth a minute, none part of the gate above:
 
@@ -1317,6 +1327,47 @@ both defects found the first time real credentials were configured.
   not silently baked in: flagged here and to the user before treating this as
   finished.
 
+- **Out of schedule — `POST /v1/papers/{id}/reindex`.** Specified since Day
+  15-16 (`system_design_document.md` §7: "re-embeds under a new
+  embedding-model/version") and anticipated in the Day 10 write-up as "the
+  first concrete argument for building" it, once Attention and BERT's rows
+  were found still holding pre-metadata-fix values. Taken literally, though,
+  the spec only covers switching embedding models — it does not re-parse the
+  PDF, so it could never have fixed the defect that motivated it. Asked the
+  user which to build; the answer was both, behind one endpoint
+  (`ReindexRequest.embedding_model`, optional):
+
+  - **A named model** (`switch_embedding_model`): embeds the paper's
+    *existing* chunks into that model's collection. No re-parse, and the
+    paper's current collection and status are never touched — checked
+    directly against the code (`core/db/repositories.py`'s `list_corpus()`
+    filters to `ready` papers only), since marking a paper `processing` here
+    would have made it briefly vanish from BM25/hybrid retrieval for a
+    change that does not touch what those strategies currently serve.
+  - **An empty body** (`refresh_paper`): re-parses the paper's *stored* PDF
+    (`Paper.storage_path`, retained since upload) and rewrites its metadata,
+    chunks and vectors under the currently configured model — going through
+    the same `processing` → `ready`/`failed` state `core/ingestion.py` uses,
+    for the same reason: Postgres and Chroma cannot share a transaction.
+    Deletes the paper's old vectors before adding the new ones, which
+    `ingest()` never has to do (a fresh upload starts from nothing) but a
+    refresh does — a shrunk chunk set would otherwise leave orphaned vectors
+    with no chunk row behind them.
+
+  `system_design_document.md` §7 updated to describe both modes, since it is
+  the contract this deviated from.
+
+  **Live-verified against the real dev database, not only the 24 new unit
+  tests (17 + 7).** Ran `refresh_paper()` against the Attention paper's row
+  (`2ea98cdd-…`, checksum `bdfaa68d…`): title went from `None` to
+  `'Attention Is All You Need'`, year from 2014 to 2017, authors from `[]` to
+  the full eight-name list, 45 chunks written, status `ready`. A dense
+  retrieval query against its refreshed vectors still surfaces the right
+  passage, confirming the delete-then-add cycle did not break searchability.
+  BERT's row was left alone — its title is already correct and its year
+  (2019) is plausibly what its own front matter states, so there is nothing
+  to fix there.
+
 ### Not yet started
 
 - **Out of schedule — Days 20-21 core scope, done ahead of the original
@@ -1333,8 +1384,7 @@ both defects found the first time real credentials were configured.
   Token Usage, Retrieval Time, Generation Time), which were never part of
   "Days 20-21" as scoped in this file and have no home yet.
 - `experiments/` and `frontend/` are still scaffolded with docstring-only
-  `__init__.py` files. `POST /v1/papers/{id}/reindex` remains specified and
-  unbuilt.
+  `__init__.py` files.
 - Retrieval-benchmark relabelling is paused at 41 queries / 17 papers, 7%
   validated — well under `PRD.md` §8's 20% floor. Resuming it and validating a
   sample changes the numbers `benchmarks/baseline.json` records (see the CI

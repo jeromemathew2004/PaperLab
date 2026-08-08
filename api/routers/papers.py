@@ -1,4 +1,4 @@
-"""Papers: upload, browse, inspect, delete.
+"""Papers: upload, browse, inspect, delete, reindex.
 
 **Upload is asynchronous and returns 202.** Ingesting a paper means parsing it,
 chunking it, embedding every chunk and writing two stores -- tens of seconds on
@@ -12,6 +12,10 @@ passages, the citation resolves to a chunk whose paper no longer exists, and the
 user is shown evidence from a document they deleted. Postgres cascades the chunk
 rows; the vector store is told separately, because the two cannot share a
 transaction.
+
+**Reindex is two different operations behind one job-based endpoint** -- see
+:mod:`core.reindex` for why they are not one. Both are queued rather than run
+inline, for the same reason upload is.
 """
 
 from __future__ import annotations
@@ -24,20 +28,27 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from api.dependencies import ApiSettingsDep, JobServiceDep, UnitOfWorkDep, get_vector_store
 from api.exceptions.handlers import NotFoundError
 from api.schemas.common import Page
+from api.schemas.jobs import JobResponse
 from api.schemas.papers import (
     ChunkResponse,
     PaperResponse,
     PaperSummaryResponse,
+    ReindexRequest,
     UploadResponse,
 )
 from api.services.papers import store_upload
 from core.db import models
 from core.retrieval.vector_store.base import VectorStore
-from core.tasks import INGEST_TASK, ingest_detail
+from core.tasks import INGEST_TASK, REINDEX_TASK, ingest_detail, reindex_detail
 
 __all__ = ["router"]
 
 router = APIRouter(prefix="/papers", tags=["papers"])
+
+_DEFAULT_REINDEX_REQUEST = ReindexRequest()
+"""So an absent request body is a full refresh -- module-level rather than a
+call in the signature's default, which ruff (B008) flags regardless of the
+model being immutable in practice here."""
 
 
 @router.post(
@@ -170,6 +181,45 @@ def delete_paper(
     vector_store.delete_document(checksum)
     with unit_of_work() as uow:
         uow.papers.delete(paper_id)
+
+
+@router.post(
+    "/{paper_id}/reindex",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=JobResponse,
+    summary="Refresh a paper's index, or migrate it to a different embedding model",
+)
+def reindex_paper(
+    paper_id: uuid.UUID,
+    jobs: JobServiceDep,
+    unit_of_work: UnitOfWorkDep,
+    request: ReindexRequest = _DEFAULT_REINDEX_REQUEST,
+) -> JobResponse:
+    """Queue a reindex.
+
+    With ``embedding_model`` unset (including an empty body): re-parses the
+    paper's stored PDF and rebuilds its metadata, chunks and vectors under
+    the currently configured embedding model -- how a paper ingested before
+    a parser fix gets its metadata corrected. With ``embedding_model`` set:
+    embeds the paper's existing chunks into that model's collection without
+    touching its current one -- the operation ``system_design_document.md``
+    §7 specifies for this endpoint.
+
+    Raises:
+        NotFoundError: If no paper exists with this id.
+    """
+    with unit_of_work() as uow:
+        if uow.papers.get(paper_id) is None:
+            raise NotFoundError(f"No paper with id {paper_id}.")
+
+    job = jobs.enqueue(
+        models.JobType.REINDEX,
+        REINDEX_TASK,
+        str(paper_id),
+        request.embedding_model,
+        detail=reindex_detail(str(paper_id), request.embedding_model),
+    )
+    return JobResponse.from_domain(job)
 
 
 def _page_size(requested: int | None, default: int, maximum: int) -> int:

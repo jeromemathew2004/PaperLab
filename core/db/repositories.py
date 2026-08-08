@@ -117,6 +117,25 @@ class PaperRepository:
         paper.status = status
         self._session.flush()
 
+    def update_metadata(self, paper: models.Paper, document: Document) -> None:
+        """Overwrite a paper's bibliographic fields from a freshly parsed document.
+
+        The checksum and storage path are untouched -- this is the same file,
+        re-parsed. Used by a reindex refresh (:mod:`core.reindex`): the bytes
+        on disk have not changed, but a parser fix can extract a different
+        title, year, or author list from them the next time it runs.
+        """
+        metadata = document.metadata
+        paper.title = metadata.title
+        paper.abstract = metadata.abstract
+        paper.doi = metadata.doi
+        paper.year = metadata.year
+        paper.venue = metadata.venue
+        paper.authors = list(metadata.authors)
+        paper.keywords = list(metadata.keywords)
+        paper.page_count = document.page_count
+        self._session.flush()
+
     def delete(self, paper_id: uuid.UUID) -> bool:
         """Delete a paper and, by cascade, its chunks.
 
@@ -239,6 +258,40 @@ class ChunkRepository:
                 page_number=row.Chunk.page_number,
                 section=row.Chunk.section,
                 section_title=row.Chunk.section_title,
+            )
+            for row in rows
+        ]
+
+    def list_domain_for_paper(self, paper_id: uuid.UUID, *, document_checksum: str) -> list[Chunk]:
+        """Return one paper's chunks as domain objects, in reading order.
+
+        Args:
+            paper_id: Owning paper.
+            document_checksum: The paper's checksum. A domain
+                :class:`~core.chunking.chunk.Chunk` carries it and the chunk
+                row does not; passed in rather than joined for it, since a
+                caller reindexing one paper already has the row this is
+                scoped to.
+
+        For embedding a paper's existing chunks into a different model's
+        collection (:func:`core.reindex.switch_embedding_model`) -- the same
+        row-to-domain conversion :meth:`list_corpus` does, scoped to one
+        paper instead of the whole ready corpus.
+        """
+        rows = self._session.scalars(
+            select(models.Chunk)
+            .where(models.Chunk.paper_id == paper_id)
+            .order_by(models.Chunk.chunk_index)
+        )
+        return [
+            Chunk(
+                id=row.id,
+                document_checksum=document_checksum,
+                index=row.chunk_index,
+                text=row.text,
+                page_number=row.page_number,
+                section=row.section,
+                section_title=row.section_title,
             )
             for row in rows
         ]

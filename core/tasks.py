@@ -23,17 +23,21 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+from core.chunking.recursive import RecursiveChunker
 from core.db import models
 from core.db.session import build_engine, build_session_factory
 from core.evaluation.experiment import run_retrieval_experiment
 from core.evaluation.metrics import DEFAULT_K
 from core.jobs import JobResult, JobService, build_queue
+from core.parser.loader import PdfLoader
+from core.reindex import refresh_paper, switch_embedding_model
 from core.services import (
     AppSettings,
     build_comparison_crew,
     build_ingestion_service,
     build_retriever,
     build_review_crew,
+    build_vector_store,
     unit_of_work,
 )
 
@@ -41,11 +45,14 @@ __all__ = [
     "COMPARE_TASK",
     "EXPERIMENT_TASK",
     "INGEST_TASK",
+    "REINDEX_TASK",
     "REVIEW_TASK",
     "build_job_service",
     "compare_detail",
     "experiment_detail",
     "ingest_paper",
+    "reindex_detail",
+    "reindex_paper",
     "review_detail",
     "run_experiment",
     "run_literature_review",
@@ -56,6 +63,9 @@ INGEST_TASK = "core.tasks.ingest_paper"
 """Dotted path the API enqueues. Named here rather than written as a literal at
 the call site so the path and the function cannot drift apart silently -- a
 typo would otherwise surface only when a worker failed to import it."""
+
+REINDEX_TASK = "core.tasks.reindex_paper"
+"""Dotted path for reindexing, for the same reason."""
 
 REVIEW_TASK = "core.tasks.run_literature_review"
 """Dotted path for the literature review, for the same reason."""
@@ -117,6 +127,63 @@ def ingest_detail(filename: str, checksum: str) -> dict[str, str]:
     change what it says about itself.
     """
     return {"kind": models.JobType.INGEST.value, "filename": filename, "checksum": checksum}
+
+
+def reindex_paper(job_id: str, paper_id: str, embedding_model: str | None = None) -> str:
+    """Refresh a paper's index, or migrate it to a different embedding model.
+
+    Args:
+        job_id: The job row to update, as a string -- RQ serializes arguments.
+        paper_id: The paper to reindex, as a string.
+        embedding_model: ``None`` re-parses the paper's stored PDF and
+            rebuilds its metadata, chunks and vectors under the currently
+            configured embedding model (:func:`core.reindex.refresh_paper`).
+            A registered embedder name instead embeds the paper's existing
+            chunks into that model's collection, leaving its current one
+            untouched (:func:`core.reindex.switch_embedding_model`).
+
+    Returns:
+        The paper id, as a string. RQ keeps this as the job's return value.
+
+    Raises:
+        Exception: Whatever the operation raised, after recording it. See the
+            module docstring for why it is not swallowed.
+    """
+    identifier = uuid.UUID(job_id)
+    jobs = build_job_service()
+    jobs.mark_running(identifier)
+    try:
+        settings = AppSettings()
+        settings.ensure_directories()
+        target = uuid.UUID(paper_id)
+        if embedding_model is None:
+            result = refresh_paper(
+                target,
+                loader=PdfLoader(),
+                chunker=RecursiveChunker(),
+                vector_store=build_vector_store(settings),
+                unit_of_work=unit_of_work(),
+            )
+        else:
+            switched = settings.model_copy(update={"embedding_model": embedding_model})
+            result = switch_embedding_model(
+                target,
+                vector_store=build_vector_store(switched),
+                unit_of_work=unit_of_work(),
+            )
+    except Exception as error:
+        jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
+        raise
+    jobs.mark_succeeded(identifier, result_ref=str(result.paper_id))
+    return str(result.paper_id)
+
+
+def reindex_detail(paper_id: str, embedding_model: str | None) -> dict[str, str]:
+    """The ``detail`` a reindex job carries, so a caller polling knows what it is."""
+    detail = {"kind": models.JobType.REINDEX.value, "paper_id": paper_id}
+    if embedding_model:
+        detail["embedding_model"] = embedding_model
+    return detail
 
 
 def run_literature_review(job_id: str, topic: str, max_papers: int | None = None) -> str:
