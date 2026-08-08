@@ -30,6 +30,7 @@ free quota is retryable elsewhere, a retired or paid-only model is not.
 """
 
 from core.llm.base import DEFAULT_TEMPERATURE, LLMProvider, LLMUnavailableError
+from core.llm.cache import CachingLLMProvider, JudgeCache
 from core.llm.errors import (
     LLMModelUnavailableError,
     LLMRateLimitError,
@@ -61,8 +62,10 @@ __all__ = [
     "DEFAULT_OLLAMA_MODEL",
     "DEFAULT_TEMPERATURE",
     "OPENAI_BASE_URL",
+    "CachingLLMProvider",
     "CerebrasProvider",
     "FallbackProvider",
+    "JudgeCache",
     "GeminiProvider",
     "GroqProvider",
     "LLMModelUnavailableError",

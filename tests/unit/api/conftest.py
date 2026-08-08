@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import pytest
 from fastapi import FastAPI
@@ -218,7 +218,7 @@ class FakeExperimentRepository(ExperimentRepository):
         return len(self.experiments)
 
     def record_evaluation(
-        self, experiment_id: uuid.UUID, *, metrics: dict[str, float]
+        self, experiment_id: uuid.UUID, *, metrics: dict[str, Any]
     ) -> models.Evaluation:
         evaluation = models.Evaluation(
             id=uuid.uuid4(),

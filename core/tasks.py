@@ -25,8 +25,13 @@ from pathlib import Path
 
 from core.chunking.recursive import RecursiveChunker
 from core.db import models
-from core.db.session import build_engine, build_session_factory
-from core.evaluation.experiment import run_retrieval_experiment
+from core.db.session import build_engine as build_db_engine
+from core.db.session import build_session_factory
+from core.evaluation.experiment import (
+    MIN_REPEATS,
+    run_generation_experiment,
+    run_retrieval_experiment,
+)
 from core.evaluation.metrics import DEFAULT_K
 from core.jobs import JobResult, JobService, build_queue
 from core.parser.loader import PdfLoader
@@ -34,10 +39,13 @@ from core.reindex import refresh_paper, switch_embedding_model
 from core.services import (
     AppSettings,
     build_comparison_crew,
+    build_engine,
+    build_heavy_provider,
     build_ingestion_service,
     build_retriever,
     build_review_crew,
     build_vector_store,
+    judge_cache,
     unit_of_work,
 )
 
@@ -84,7 +92,7 @@ def build_job_service(settings: AppSettings | None = None) -> JobService:
     reports), so both talk to the same queue and the same rows.
     """
     _ = settings  # Reserved: job storage follows DATABASE_URL, not AppSettings.
-    return JobService(build_session_factory(build_engine()), build_queue())
+    return JobService(build_session_factory(build_db_engine()), build_queue())
 
 
 def ingest_paper(job_id: str, pdf_path: str, storage_path: str | None = None) -> str:
@@ -284,22 +292,30 @@ def run_experiment(
     pipeline_config: dict[str, str | None],
     dataset_ref: str | None = None,
     k: int = DEFAULT_K,
+    repeats: int = MIN_REPEATS,
 ) -> str:
-    """Score a retrieval strategy against a benchmark, reporting on the job.
+    """Score a retrieval strategy or a full pipeline against a benchmark.
 
-    Retrieval only (v1 scope, :mod:`core.evaluation.experiment`) -- the config
-    a retriever is built from, applied as overrides on top of the process's
-    own :class:`~core.services.AppSettings` so unrelated settings (database,
-    Chroma directory) still come from the environment rather than the request.
+    Retrieval only unless ``pipeline_config`` names a ``"pipeline"``
+    (``linear``/``agentic``), in which case the full question-answering path
+    is run and scored instead -- see :mod:`core.evaluation.experiment` for
+    what each path measures. Either way ``pipeline_config`` is applied as
+    overrides on top of the process's own :class:`~core.services.AppSettings`
+    so unrelated settings (database, Chroma directory) still come from the
+    environment rather than the request.
 
     Args:
         job_id: The job row to update, as a string -- RQ serializes arguments.
         pipeline_config: Overrides for ``AppSettings``, e.g.
-            ``{"retriever": "hybrid", "reranker": None}``. Recorded verbatim
-            on the ``Experiment`` row regardless of what it does here.
+            ``{"retriever": "hybrid", "reranker": None}`` or
+            ``{"retriever": "hybrid", "reranker": None, "pipeline": "agentic"}``.
+            Recorded verbatim on the ``Experiment`` row regardless of what it
+            does here.
         dataset_ref: Path to a benchmark JSON file. ``None`` uses the default
             retrieval benchmark.
-        k: Depth every metric is computed at.
+        k: Depth every retrieval metric is computed at.
+        repeats: How many times to repeat the stochastic measurements when
+            ``pipeline`` is set. Unused otherwise.
 
     Returns:
         The experiment id, as a string. RQ keeps this as the job's return
@@ -318,14 +334,25 @@ def run_experiment(
     jobs.mark_running(identifier)
     try:
         settings = AppSettings().model_copy(update=pipeline_config)
-        retriever = build_retriever(settings)
-        experiment = run_retrieval_experiment(
-            retriever,
-            unit_of_work(),
-            pipeline_config=pipeline_config,
-            dataset_ref=dataset_ref,
-            k=k,
-        )
+        if pipeline_config.get("pipeline"):
+            experiment = run_generation_experiment(
+                build_engine(settings),
+                build_heavy_provider(settings),
+                unit_of_work(),
+                pipeline_config=pipeline_config,
+                cache=judge_cache(),
+                dataset_ref=dataset_ref,
+                k=k,
+                repeats=repeats,
+            )
+        else:
+            experiment = run_retrieval_experiment(
+                build_retriever(settings),
+                unit_of_work(),
+                pipeline_config=pipeline_config,
+                dataset_ref=dataset_ref,
+                k=k,
+            )
     except Exception as error:
         jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
         raise
@@ -343,6 +370,8 @@ def experiment_detail(
     }
     if pipeline_config.get("reranker"):
         detail["reranker"] = str(pipeline_config["reranker"])
+    if pipeline_config.get("pipeline"):
+        detail["pipeline"] = str(pipeline_config["pipeline"])
     if dataset_ref:
         detail["dataset"] = dataset_ref
     return detail

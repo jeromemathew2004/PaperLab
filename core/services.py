@@ -48,6 +48,7 @@ from core.generation.base import PipelineStrategy
 from core.generation.linear import LinearPipeline
 from core.ingestion import IngestionService
 from core.llm.base import LLMProvider
+from core.llm.cache import JudgeCache
 from core.llm.credentials import ProviderCredentials
 from core.llm.fallback import FallbackProvider
 from core.parser.loader import PdfLoader
@@ -75,6 +76,7 @@ __all__ = [
     "build_retriever",
     "build_vector_store",
     "configured_providers",
+    "judge_cache",
     "lexical_index",
     "session_factory",
     "unit_of_work",
@@ -381,6 +383,17 @@ def lexical_index() -> LexicalIndex:
     rather than by an ingestion trigger.
     """
     return LexicalIndex(unit_of_work())
+
+
+@lru_cache(maxsize=1)
+def judge_cache() -> JudgeCache:
+    """The process's judge-response cache (``PRD.md`` §9), shared across experiments.
+
+    Cached for the same reason ``lexical_index`` is: it is a process-level
+    resource, not a per-call one, and a fresh cache per call would defeat the
+    point -- a later rerun of an unchanged experiment could never hit it.
+    """
+    return JudgeCache()
 
 
 def build_ingestion_service(settings: AppSettings) -> IngestionService:
