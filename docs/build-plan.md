@@ -75,7 +75,20 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** the two real Days 20-21/22 gaps -- judge-response
+**Last completed:** Days 23-25 -- the frontend. Next.js App Router + Tailwind v4
++ shadcn/ui, landing page, and an app shell (paper library, streamed Q&A with
+citation chips resolving to a source panel, and a literature-review mode) --
+see `PROGRESS.md`'s Days 23-25 entry for the audit findings and a real
+worker-deadlock bug found and fixed along the way (two duplicate `rag worker`
+processes wedging the job queue; a stuck job and a slow job look identical at
+`GET /v1/jobs/{id}`, the tie-breaker was whether Ollama was still being called
+at all). Verified live: upload through cited Q&A, and a literature review
+submitted through the actual browser UI, completed, and rendered correctly
+with real data. **Not yet built:** paper comparison UI, the experiments/metrics
+page, and the agent-trace viewer (Day 26) -- `POST /v1/compare` exists on the
+backend but has no frontend surface yet.
+
+**Previously:** the two real Days 20-21/22 gaps -- judge-response
 caching and mean±std over repeated runs (`PRD.md` §9), and a full-pipeline
 experiment so `linear` vs `agentic` is a measured comparison rather than an
 assumption. See the "Done" entry below for the design (agreed with the user
