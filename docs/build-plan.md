@@ -75,18 +75,37 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** Days 23-25 -- the frontend. Next.js App Router + Tailwind v4
-+ shadcn/ui, landing page, and an app shell (paper library, streamed Q&A with
-citation chips resolving to a source panel, and a literature-review mode) --
-see `PROGRESS.md`'s Days 23-25 entry for the audit findings and a real
-worker-deadlock bug found and fixed along the way (two duplicate `rag worker`
-processes wedging the job queue; a stuck job and a slow job look identical at
-`GET /v1/jobs/{id}`, the tie-breaker was whether Ollama was still being called
-at all). Verified live: upload through cited Q&A, and a literature review
-submitted through the actual browser UI, completed, and rendered correctly
-with real data. **Not yet built:** paper comparison UI, the experiments/metrics
-page, and the agent-trace viewer (Day 26) -- `POST /v1/compare` exists on the
-backend but has no frontend surface yet.
+**Last completed (partial, resume here):** Day 26, in progress. Paper
+comparison shipped and is verified live: a composer icon opens a picker
+dialog over the paper library (2-10 ready papers, an optional focus), and a
+completed comparison renders inline and in the wide reading panel, citation
+chips and all -- tested through the real browser, including following a
+citation chip to its exact source passage. `PaperContribution`/`Critique` in
+`lib/types.ts` are now shared between the review and comparison payloads
+rather than duplicated under review-specific names.
+
+The experiments/metrics page is **groundwork only, not a working page**:
+`lib/types.ts` (`Experiment`, `Evaluation`, `ConfigResponse`),
+`lib/api/experiments.ts` + `config.ts`, `use-experiments.ts` + `use-config.ts`,
+`ExperimentRunWatcher` (resolves via a job's `result_ref`, unlike review/
+compare's embedded-document jobs, because an experiment is a persisted
+entity with its own `GET /v1/experiments/{id}`), and `NewExperimentDialog`
+(retriever/reranker/pipeline options read from `GET /v1/config`'s `available`
+map, not hardcoded) all exist and typecheck/lint clean, but nothing imports
+them yet. **Next session starts with:** the experiment list/row view, a
+detail panel rendering `Evaluation.metrics` (scalar retrieval metrics vs.
+mean±std stochastic ones -- `faithfulness_mean`/`_std`/`_observations` etc.,
+see `core/evaluation/experiment.py:246-258`), the `/app/experiments` route,
+and nav in `app/app/layout.tsx` to reach it from `/app`. The agent-trace
+viewer (also Day 26) has not been started at all -- the trace is already
+persisted on `Answer`/`Job`, this is purely a rendering surface.
+
+Also fixed this session: a real worker-deadlock bug found while verifying
+the literature review live -- two duplicate `rag worker` processes had
+wedged the job queue, and a stuck job looks identical to a slow one at
+`GET /v1/jobs/{id}`; the tie-breaker was whether Ollama was still being
+called at all. See `PROGRESS.md`'s Days 23-25 entry for the full account,
+plus the Impeccable audit findings from the same session.
 
 **Previously:** the two real Days 20-21/22 gaps -- judge-response
 caching and mean±std over repeated runs (`PRD.md` §9), and a full-pipeline
