@@ -75,7 +75,16 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed:** `POST /v1/papers/{id}/reindex`. Two operations behind one
+**Last completed:** the two real Days 20-21/22 gaps -- judge-response
+caching and mean±std over repeated runs (`PRD.md` §9), and a full-pipeline
+experiment so `linear` vs `agentic` is a measured comparison rather than an
+assumption. See the "Done" entry below for the design (agreed with the user
+across several refinements) and the live-verification numbers, including a
+self-caught methodology error (a two-process cache-reuse check that could
+never have worked, corrected to a single-process one that did). **1226 unit
+tests green**, all four gates clean.
+
+**Previously:** `POST /v1/papers/{id}/reindex`. Two operations behind one
 job-based endpoint (`core/reindex.py`) -- see "Not yet started" below for why
 they are not one, and why the endpoint ended up broader than
 `system_design_document.md` §7's original one-line spec (now updated to
@@ -1091,8 +1100,8 @@ uv run pytest -m "not integration"
 ```
 
 All four must pass; that is exactly what CI's `quality` job runs. As of the last
-commit: 1201 tests passing locally (plus all 27 `postgres`-marked tests green
-against a live PostgreSQL 18), 161 files type-checked, no lint findings.
+commit: 1226 tests passing locally (plus all 27 `postgres`-marked tests green
+against a live PostgreSQL 18), 163 files type-checked, no lint findings.
 
 Three more checks worth a minute, none part of the gate above:
 
@@ -1368,21 +1377,68 @@ both defects found the first time real credentials were configured.
   (2019) is plausibly what its own front matter states, so there is nothing
   to fix there.
 
+- **Out of schedule — the two real Days 20-21/22 gaps: judge-response
+  caching, mean±std over repeated runs, and a full-pipeline experiment.**
+  Both `core/evaluation/metrics.py` and `core/evaluation/generation.py`
+  existed already, but `PRD.md` §9's reproducibility requirements attached to
+  them did not, and the experiment runner could only score a bare retriever
+  — meaning `linear` vs `agentic` was still an assumption, not a measured
+  comparison, despite ADR-0010 promising exactly that measurement.
+
+  `core/llm/cache.py`'s `CachingLLMProvider` wraps any provider so its
+  `structured()` calls (the judge calls) are cached by `(prompt hash, model
+  id, config hash)`, precisely as specified. The design went through several
+  rounds with the user before landing: the first proposal put a repeat index
+  into the key so 3 repeats of one experiment would not collapse to one
+  cached value and read std = 0 forever. The user's alternative was
+  cleaner — keep the cache a pure semantic cache, and give
+  `CachingLLMProvider` a `bypass` flag the *caller* sets per call instead.
+  `run_generation_experiment` uses it by caching only its first repeat and
+  always bypassing the rest, so a rerun of an unchanged experiment gets one
+  free repeat while the other `repeats - 1` stay genuinely independent —
+  resolved in the user's favour since `PRD.md` never actually frames caching
+  as a cost-reduction requirement, the bar they set for preferring a repeat
+  index instead.
+
+  `run_generation_experiment` (`core/evaluation/experiment.py`) drives
+  `RAGEngine.ask()` end to end rather than a bare retriever, reusing the
+  *same* labelled benchmark's query text `run_retrieval_experiment` already
+  uses — no second question-set format, per the user's explicit refinement.
+  Recall/Precision/MRR/nDCG are scored once, from the first repeat's
+  reranked chunks (retrieval is deterministic given a fixed corpus);
+  Faithfulness, Answer Relevance and latency are averaged per repeat and
+  reported as mean/std across repeats, with every repeat's raw average also
+  kept under an `_observations` key — the user's explicit ask, so a
+  surprising std can be inspected rather than only reported.
+  `Evaluation.metrics` needed no migration for this (already `dict[str,
+  Any]`); only `api/schemas/experiments.py`'s response type widened from
+  `dict[str, float]`. `ExperimentRunRequest` gained `pipeline` (unset keeps
+  the existing retrieval-only path byte-for-byte, config shape included) and
+  `repeats` (default 3).
+
+  **Live-verified against real Postgres/Chroma/Ollama**, not only the 25 new
+  unit tests: a 2-question/2-repeat run produced real scores and exactly 4
+  cache entries (2 questions × 2 judge calls, repeat 1 only). The first
+  attempt at proving cache reuse ran the same call twice as two separate `uv
+  run python -c` processes and wrongly seemed to show no reuse — `0` cache
+  entries before "run 2". `core.services.judge_cache()` is an `lru_cache`
+  singleton, scoped to one process, so two CLI invocations could never have
+  shared it; the check was invalid, not the cache. Corrected by running both
+  calls inside one script: entries stayed at 4 across both, and the second
+  run finished in 15.8s against the first's 31.6s — roughly half, since the
+  cache only removes judging cost, not the pipeline's own generation call
+  per question, which still runs fresh every time. Recorded here because it
+  is a real, worth-knowing characteristic of the in-process design (benefits
+  one long-lived worker or API process, not separate invocations of it), not
+  a caveat that needed hiding.
+
 ### Not yet started
 
-- **Out of schedule — Days 20-21 core scope, done ahead of the original
-  order.** `core/evaluation/metrics.py` (Recall@K, Precision@K, MRR, nDCG@K,
-  `rag benchmark evaluate`) and `core/evaluation/generation.py` (Faithfulness,
-  Answer Relevance) both exist and are both verified against real pipeline
-  output, not only scripted tests — see the entries above, including two real
-  defects (a fallback-chain misclassification, a Faithfulness subject-matching
-  gap, a citation-bracket bug) each found by actually running the thing.
-  `PRD.md` §9's reproducibility requirements (caching by prompt/model/config
-  hash, mean±std over >=3 runs) are deliberately **not** built yet — both need
-  a repeated-invocation caller (the Experiment/Evaluation runner) that does
-  not exist. Also not built: `PRD.md` §12's Performance metrics (Latency,
-  Token Usage, Retrieval Time, Generation Time), which were never part of
-  "Days 20-21" as scoped in this file and have no home yet.
+- **`PRD.md` §12's Performance metrics are still only partial.** Overall
+  per-question latency exists now (`latency_mean`/`_std`/`_observations` on a
+  generation experiment), but the finer breakdown the PRD asks for —
+  Token Usage, Retrieval Time and Generation Time as separate numbers, not
+  one end-to-end figure — is not built and has no home yet.
 - `experiments/` and `frontend/` are still scaffolded with docstring-only
   `__init__.py` files.
 - Retrieval-benchmark relabelling is paused at 41 queries / 17 papers, 7%
@@ -1495,16 +1551,21 @@ component ships one or two implementations behind a clean interface.
   necessity** — only 2 of the 17 papers are indexed, so the labelled set covers
   2 papers against §8's 12-15. Indexing the rest is a user decision (their
   papers, their re-ingest).
-- **Days 20-21** Evaluation metrics — Recall@K/Precision@K/MRR/nDCG against the
-  labeled set; Faithfulness/Answer Relevancy via LLM judge at temperature 0,
-  cached by (prompt hash, model id, config hash, agent id, turn index), reported
-  mean ± std over ≥3 runs.
-- **Day 22** `PipelineBuilder` (YAML → `RAGEngine` via the registries) +
-  `Experiment`/`Evaluation`/`PipelineConfiguration`/`Dataset`/`PromptTemplate`
-  tables + `POST /v1/experiments/run`, `GET /v1/experiments/{id}/evaluation`.
-  **Checkpoint:** define a config, run it as an experiment, read stored metrics
-  back through the API — including `linear` vs `agentic` as a measured
-  comparison, not an assumption.
+- **Days 20-21** ✅ Evaluation metrics — Recall@K/Precision@K/MRR/nDCG against
+  the labeled set; Faithfulness/Answer Relevancy via LLM judge at temperature
+  0, cached by (prompt hash, model id, config hash), reported mean ± std over
+  ≥3 runs. Landed in two passes (metrics/judges first, caching and repeats
+  once an experiment runner existed to call them repeatedly) — see "Current
+  position" and "Done" above. Caching key omits agent id/turn index: those
+  belong to ADR-0010's *agent-call* determinism, a different requirement
+  this one was drafted alongside but is not the same as.
+- **Day 22** ✅ `Experiment`/`Evaluation` tables (2, not the 5 originally
+  listed — a recorded deviation, see "Done" above) + `POST
+  /v1/experiments/run`, `GET /v1/experiments/{id}/evaluation`. No literal
+  `PipelineBuilder`; `AppSettings` + per-run overrides fill the same role.
+  **Checkpoint met:** `linear` vs `agentic` is now a measured comparison —
+  `pipeline_config: {"pipeline": "agentic"}` runs the full pipeline and
+  scores it, not an assumption read off ADR-0010's design intent.
 
 ### Week 4 — Frontend, Docker, hardening, docs
 
