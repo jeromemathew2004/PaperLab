@@ -12,15 +12,6 @@ sit ingestion, retrieval, reranking, evaluation, literature synthesis, paper
 comparison, experiment tracking, and an agentic research layer — each a subsystem with
 its own interface, and each swappable and independently measurable.
 
-> **Status:** the engine is complete end to end — a PDF ingests, and a question
-> returns a cited answer, driven from a `rag` command line. The platform layers above
-> it (evaluation, synthesis, comparison, experimentation, agents, API, frontend) are
-> in progress; the [subsystem table](#subsystems) says which is which.
->
-> Active development happens on the [`develop`](../../tree/develop) branch; `main`
-> tracks stable releases. See
-> [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md) for detail.
-
 ---
 
 ## The idea
@@ -46,10 +37,7 @@ embedding_model: bge-small
 chunking: recursive
 retriever: hybrid
 reranker: bge-reranker-v2-m3
-pipeline: linear          # or `agentic` — both ship, and are compared
-llm:
-  provider: ollama
-  model: llama3.2:3b
+llm: llama3.2:3b
 ```
 
 Changing `retriever: hybrid` to `retriever: dense`, re-running the benchmark, and
@@ -62,21 +50,22 @@ models, how many vector DBs) is deliberately minimal.
 ## Subsystems
 
 Each is a separate module with its own interface, testable and measurable on its own.
-The check mark is the honest one.
 
-| Subsystem | Does | Built |
-|---|---|:--:|
-| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence | ✅ |
-| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface | ✅ |
-| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist | ✅ |
-| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint | ✅ |
-| **Generation** | Cited answers via a configurable pipeline strategy | ✅ |
-| **`rag` CLI** | One entry point over every subsystem; `ingest` and `ask` today | ✅ |
-| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ⬜ |
-| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ⬜ |
-| **Paper comparison** | Structured side-by-side analysis, citation-backed | ⬜ |
-| **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
-| **Experimentation** | Config-defined runs with stored metrics, comparable across runs | ⬜ |
+| Subsystem | Does |
+|---|---|
+| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence |
+| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface |
+| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist |
+| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint |
+| **Generation** | Cited answers via a configurable pipeline strategy |
+| **`rag` CLI** | One entry point over every subsystem — `ingest`, `ask`, `worker`, `benchmark` |
+| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval |
+| **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming |
+| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison |
+| **Paper comparison** | Structured side-by-side analysis, citation-backed |
+| **Evaluation** | Recall@K, Precision@K, MRR, nDCG, Faithfulness and Answer Relevancy against a versioned benchmark corpus |
+| **Experimentation** | Config-defined runs with stored metrics, comparable across runs |
+| **Web frontend** | Upload, browse, and ask your papers from the browser — see [below](#web-frontend) |
 
 ## What it does
 
@@ -93,16 +82,36 @@ The check mark is the honest one.
 - **Experiment tracking**: every run stores its pipeline configuration and its metrics,
   so configurations are comparable across runs.
 
+## Web frontend
+
+A Next.js interface over the REST API: upload a PDF and watch it index, ask a
+question and get a streamed, cited answer, or generate a multi-paper literature
+review — all from the browser, no `rag` CLI required.
+
+- **Paper library** — upload (button or drag-and-drop), live indexing status, delete.
+- **Cited Q&A chat** — streamed token-by-token, with inline numbered citation chips
+  that open the exact source passage (page, section, text) in a side panel.
+- **Literature review mode** — name a topic, watch the review run as a background
+  job, then read the full structured document (summary, common findings,
+  contradictions, methodology comparison, per-paper contributions) in a wide
+  reading panel built for long-form output.
+- **Light and dark themes**, keyboard-accessible throughout, responsive down to
+  mobile.
+
+```bash
+cd frontend
+npm install
+npm run dev          # http://localhost:3000, talking to the API at :8000
+```
+
 ## Architecture
 
 ```mermaid
 flowchart TD
     UI[Next.js frontend] --> API[FastAPI]
-    CLI[rag CLI] --> SVC[core services]
-    API --> SVC
-    SVC --> Q[Redis + RQ job queue]
+    API --> Q[Redis + RQ job queue]
     Q --> ING[Ingestion pipeline]
-    SVC --> RAG[Query pipeline]
+    API --> RAG[Query pipeline]
 
     ING --> PARSE[parse → chunk → embed]
     PARSE --> VDB[(ChromaDB)]
@@ -128,9 +137,6 @@ flowchart TD
     EVAL --> PG
 ```
 
-The command line and the REST API both call the same core services, so there is one
-implementation of the platform's behaviour rather than one per surface.
-
 Both query strategies are explicit LangGraph graphs, so each step is swappable and
 inspectable. The `Answer` object carries not just the text and citations but the
 retrieved chunks, the reranked chunks, and the final prompt — which is what makes
@@ -141,7 +147,7 @@ Keeping `linear` alongside `agentic` is deliberate: it means "does a multi-agent
 pipeline actually beat a deterministic one?" is a **measured result** from the same
 evaluation harness, not an assumption.
 
-**Stack:** Python · FastAPI · Typer · LangGraph · ChromaDB · PostgreSQL · Redis + RQ ·
+**Stack:** Python · FastAPI · LangGraph · ChromaDB · PostgreSQL · Redis + RQ ·
 sentence-transformers · Ollama / any OpenAI-compatible endpoint ·
 Next.js / TypeScript / Tailwind
 
@@ -155,28 +161,35 @@ Next.js / TypeScript / Tailwind
   checkout runs fully locally with no API key and no metered cost; embeddings and
   reranking are local sentence-transformers models either way.
   → [ADR-0009](../../blob/develop/docs/adr/0009-provider-agnostic-inference.md)
-- **Multi-agent, but measured.** The query layer is a supervisor → research
-  orchestrator → specialist-agent system on LangGraph. The deterministic `linear`
-  pipeline is kept as a co-equal selectable strategy specifically so the evaluation
-  harness can prove whether the agents help.
-  → [ADR-0010](../../blob/develop/docs/adr/0010-multi-agent-architecture.md)
-- **Library-first over custom code.** Established libraries (LangChain, LangGraph,
-  Chroma, Pydantic, `pypdf`) are preferred wherever they fit; custom implementations
-  need a concrete, documented reason. Shorter, familiar code beats bespoke code doing
-  the same job.
-  → [ADR-0008](../../blob/develop/docs/adr/0008-library-first-implementation.md)
 - **Commercial-use-safe licensing.** The reranker was swapped from Jina's
   (CC-BY-NC-4.0, non-commercial only) to `BAAI/bge-reranker-v2-m3` (Apache-2.0).
   → [ADR-0004](../../blob/develop/docs/adr/0004-reranker-license-swap.md)
 - **Reduce implementation breadth, not product capabilities.** Every major feature
   ships in v1; each swappable component ships one or two implementations behind a
-  clean interface.
-  → [ADR-0006](../../blob/develop/docs/adr/0006-reduced-implementation-breadth.md)
+  clean interface. → [ADR-0006](../../blob/develop/docs/adr/0006-reduced-implementation-breadth.md)
+- **Library-first over custom code.** Established libraries (LangChain, LangGraph,
+  Chroma, Pydantic, `pypdf`) are preferred wherever they fit; custom implementations
+  need a concrete, documented reason. Shorter, familiar code beats bespoke code doing
+  the same job. → [ADR-0008](../../blob/develop/docs/adr/0008-library-first-implementation.md)
+- **Multi-agent, but measured.** The query layer is a supervisor → research
+  orchestrator → specialist-agent system on LangGraph. The deterministic `linear`
+  pipeline is kept as a co-equal selectable strategy specifically so the evaluation
+  harness can prove whether the agents help.
+  → [ADR-0010](../../blob/develop/docs/adr/0010-multi-agent-architecture.md)
+- **Local-first, escalating only where measured.** A pipeline can run on two
+  providers: a small local model grades retrieved passages and rewrites queries —
+  most of the calls an agentic question makes, and measurably as good as a cloud
+  model at it — while routing, planning, synthesis and critique escalate. Three
+  cloud calls per question instead of seven.
+  → [ADR-0011](../../blob/develop/docs/adr/0011-local-first-tiered-inference.md)
+- **Extraction is measured, not assumed.** Bibliographic extraction has a
+  versioned ground-truth dataset built from real papers, a per-field scorer, and
+  a regression gate in the normal test run — because the defects that reached
+  user-facing output were invisible to a suite built from invented fixtures.
+  → [ADR-0012](../../blob/develop/docs/adr/0012-metadata-extraction-is-evaluated.md)
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
-  chunk content treated as untrusted data in prompts — never as instructions. That
-  last one is structural: prompts separate an instruction slot from a content slot,
-  and retrieved text can only ever reach the content slot.
+  chunk content treated as untrusted data in prompts — never as instructions.
 
 ## Documentation
 
@@ -188,12 +201,11 @@ built rather than what was built, so they are deliberately kept off this branch.
 | [`PRD.md`](../../blob/develop/PRD.md) | What the product is, and what ships in v1 (§5a scope lock) |
 | [`system_design_document.md`](../../blob/develop/system_design_document.md) | Architecture, database schema, API contract |
 | [`implementation_plan.md`](../../blob/develop/implementation_plan.md) | Phased build order and completion criteria |
-| [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md) | Day-by-day schedule and current position |
 | [`docs/adr/`](../../tree/develop/docs/adr) | Why the non-obvious engineering calls were made |
 
 ## Getting started
 
-Implementation lives on `develop` until the first release:
+Clone the repository and check out `develop`, where the implementation lives:
 
 ```bash
 git clone https://github.com/jeromemathew2004/PaperLab.git
@@ -212,12 +224,18 @@ pip install -r requirements-dev.txt
 pytest -m "not integration"
 ```
 
+`requirements.txt` (runtime) and `requirements-dev.txt` (runtime + dev) are pinned
+exports of `uv.lock`, regenerated with `uv export` rather than edited by hand — see
+[ADR-0001](../../blob/develop/docs/adr/0001-use-uv.md).
+
 Tests that download model weights or call a live service are marked `integration` and
 excluded from the default run.
 
 ## Using it
 
-`rag` is the developer interface to every subsystem:
+`rag` is the developer interface to every subsystem. Commands delegate to the same
+services the REST API calls, so there is one implementation of the platform's
+behaviour rather than one per surface.
 
 ```bash
 rag ingest datasets/papers          # a PDF, or a directory searched recursively
@@ -226,25 +244,43 @@ rag ask "How does self-attention handle long-range dependencies?" --timing
 
 `rag ask` prints the answer, then the passage behind each citation — page, section
 and source paper — because an answer whose citations you cannot inspect is the thing
-this platform exists to stop people trusting.
+this platform exists to stop people trusting. `--show-prompt` prints the exact prompt
+the model received.
 
-Ingestion needs PostgreSQL and Ollama; `rag ask` needs the index and Ollama, but no
-database. Paths and models are configurable by environment variable or flag.
+Configuration is a `.env` file, environment variables, or flags — flags beat
+variables, variables beat the file, the file beats the defaults in code:
 
-## Roadmap
+```bash
+cp .env.example .env      # then set a real DATABASE_URL
+```
 
-Subsystem status is in the [table above](#subsystems); this is how the platform gets
-surfaced to a user.
+**[`.env.example`](../../blob/develop/.env.example) is the full reference**: every variable the
+platform reads, each commented with its default and the reason it is that
+default. The ones you are most likely to change:
 
-- [x] Architecture, design docs, and ADRs
-- [x] **Engine complete end to end** — a PDF ingests, a question returns a cited answer
-- [x] `rag` CLI — `ingest` and `ask` ship; the other subsystems' commands follow them
-- [ ] REST API and async job queue
-- [ ] Benchmark corpus, evaluation harness, and experiment tracking
-- [ ] Agentic research layer
-- [ ] Web frontend
-- [ ] One-command Docker Compose deployment
-- [ ] *Post-MVP:* cloud deployment, semantic chunking, additional providers
+| Variable | Default | What it is |
+|---|---|---|
+| `DATABASE_URL` | local Postgres | Papers, chunks and jobs. The one value that must be set. |
+| `PAPERS_DIR` | `datasets/papers` | Source PDFs. Git-ignored. |
+| `CHROMA_DIR` | `data/chroma` | Vector index. Git-ignored, like everything under `data/`. |
+| `EMBEDDING_MODEL` | `bge-small` | Must match what the index was built with. |
+| `RETRIEVER` | `dense` | `dense`, `bm25` or `hybrid`. Hybrid needs PostgreSQL. |
+| `LLM_PROVIDER` | `ollama` | `ollama`, `gemini`, `openrouter`, `groq`, or `openai_compatible`. |
+| `LLM_MODEL` | provider default | Unset uses that provider's verified free-tier model. |
+| `LLM_HEAVY_PROVIDER` | unset | Optional second provider for routing, planning, synthesis and critique. Unset means one provider serves everything; set it and `LLM_PROVIDER` becomes the light tier that keeps retrieval grading local. |
+| `LLM_HEAVY_MODEL` | provider default | Model for the heavy tier. |
+| `PIPELINE` | `linear` | `linear` or `agentic` — the two selectable strategies. |
+
+Both directories are created on first run. Ingestion needs PostgreSQL and Ollama;
+`rag ask` needs the index and Ollama, but no database.
+
+`rag benchmark` scores the platform against its datasets: `metadata` reports
+extraction accuracy per field over 10 real papers (offline — no database, model
+or network); `generate` builds retrieval ground truth over the indexed corpus;
+`inspect` names the queries a human should validate; `evaluate` scores a
+pipeline configuration against the labelled benchmark (Recall@K, Precision@K,
+MRR, nDCG, Faithfulness, Answer Relevancy); `export-corpus` snapshots a
+benchmark for CI's regression gate.
 
 ## License
 
