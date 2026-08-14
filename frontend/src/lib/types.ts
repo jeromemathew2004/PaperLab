@@ -87,6 +87,16 @@ export interface ReindexRequest {
   embedding_model?: string | null;
 }
 
+// --- Health -----------------------------------------------------------------
+
+/** Whether each dependency can be reached. Mirrors
+ * `api.routers.health.ReadinessResponse`. */
+export interface ReadinessResponse {
+  ready: boolean;
+  /** Per-dependency verdict: `"ok"`, or a short reason it is not. */
+  checks: Record<string, string>;
+}
+
 // --- Config -----------------------------------------------------------------
 
 /** What this process is configured to run, and every registered alternative

@@ -1,4 +1,4 @@
-import { apiFetch } from "./client";
+import { apiFetch, apiUrl, authHeaders, ApiError } from "./client";
 import type {
   Chunk,
   JobResponse,
@@ -44,4 +44,18 @@ export function reindexPaper(paperId: string, request: ReindexRequest = {}) {
     method: "POST",
     body: JSON.stringify(request),
   });
+}
+
+/** The paper's original PDF, as a `Blob` -- not `apiFetch`, since that always
+ * parses the response as JSON. A plain `<iframe src>` can't carry the
+ * `X-API-Key` header either, which is why this goes through `fetch` directly
+ * rather than pointing a viewer straight at the endpoint URL. */
+export async function fetchPaperFile(paperId: string): Promise<Blob> {
+  const response = await fetch(apiUrl(`/v1/papers/${paperId}/file`), {
+    headers: authHeaders(),
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, "file_unavailable", "Could not load the PDF.");
+  }
+  return response.blob();
 }

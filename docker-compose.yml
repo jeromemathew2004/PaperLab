@@ -1,0 +1,143 @@
+# One command to start the whole platform: `docker compose up --build`.
+#
+# Five services, not the six a literal reading of "frontend, backend,
+# chromadb, postgres, redis" would suggest -- there is no `chromadb` service.
+# `core/retrieval/vector_store/chroma.py` only ever built an embedded,
+# persistent-directory Chroma client (`langchain_chroma.Chroma(persist_directory=...)`),
+# never an HTTP client to a standalone server, and adding one is a real `core/`
+# change this day deliberately did not make. Embedded Chroma already runs as
+# two separate OS processes sharing one directory in local dev today (the API
+# and `rag worker`); a named volume shared between the `api` and `worker`
+# containers here is the same arrangement, not a new risk.
+#
+# No `ollama` service either, by design (ADR-0005): it reuses whatever Ollama
+# the host already runs, via `host.docker.internal`, rather than running a
+# second copy inside Docker with its own model pull.
+#
+# `.env` (if present, at the repo root) is loaded into `api`/`worker`/`migrate`
+# for every setting this file does not itself override -- the same file local
+# dev already uses. `required: false` means a fresh checkout with no `.env`
+# still starts, on every setting's built-in default (Ollama, dense, bge-small,
+# linear, auth disabled), exactly like running the CLI or API directly.
+#
+# `restart: unless-stopped` on every long-running service: if any of them
+# exits for any reason (a crash, an OOM kill, a host reboot), Docker starts it
+# back up on its own rather than leaving the stack silently degraded until
+# someone notices and runs `docker compose up` again by hand. `migrate` is the
+# one deliberate exception -- it is a one-shot job that is *supposed* to exit
+# once it succeeds, and a restart policy on it would just loop forever.
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: research_rag
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: applies migrations, then exits. `api`/`worker` wait for it to
+  # *succeed*, not merely start, which is what keeps this from racing either
+  # of them -- Alembic never runs twice for one `docker compose up`.
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: research-rag-backend
+    env_file:
+      - path: .env
+        required: false
+    environment: &backend-env
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/research_rag
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      CORS_ORIGINS: '["http://localhost:${WEB_PORT:-3000}"]'
+      DATA_DIR: /app/data
+      CHROMA_DIR: /app/data/chroma
+      UPLOAD_DIR: /app/data/uploads
+      PAPERS_DIR: /app/data/papers
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: research-rag-backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment: *backend-env
+    # Lets the container reach the host's Ollama. A no-op on Docker Desktop
+    # (which already resolves this name); required on Linux Docker Engine.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - chroma-data:/app/data/chroma
+      - uploads-data:/app/data/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    image: research-rag-backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment: *backend-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["rag", "worker"]
+    volumes:
+      - chroma-data:/app/data/chroma
+      - uploads-data:/app/data/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    restart: unless-stopped
+    build:
+      context: ./frontend
+      dockerfile: ../docker/frontend.Dockerfile
+      args:
+        # Baked in at build time, not read at runtime: this is a
+        # client-rendered app, so the browser -- not the frontend
+        # container -- calls the API, over the published host port.
+        NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-8000}
+        NEXT_PUBLIC_API_KEY: ${API_KEY:-}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      - api
+
+volumes:
+  postgres-data:
+  redis-data:
+  chroma-data:
+  uploads-data:

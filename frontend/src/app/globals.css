@@ -57,6 +57,12 @@
 }
 
 :root {
+  /* `color-scheme` is not cosmetic here: it is what makes the browser's own
+     chrome -- scrollbars, form controls, and the native PDF viewer inside
+     the paper preview's `<iframe>` -- follow the theme. Without it a dark
+     page renders a white scrollbar and a white PDF toolbar. */
+  color-scheme: light;
+
   /* Research RAG design tokens. One accent (verified), warm-neutral paper/ink,
      never pure black/white. See docs/build-plan.md's frontend entry for the
      rationale: the accent reads as "confirmed / grounded", tying directly to
@@ -110,48 +116,62 @@
 }
 
 .dark {
-  /* A textured Gainsboro grey, not a near-black: a cool, neutral light grey
-     paper (as opposed to the primary theme's warm cream) with enough
-     separation between background/card/border layers to still read depth
-     without a single shadow or gradient doing the work. Text and the accent
-     both flip back to the light-theme-style dark-on-light values, since
-     this is now a light surface, not a dark one. */
-  --paper: #dcdcda;
-  --ink: #262626;
-  --mist: #585855;
-  --line: #c6c6c3;
-  --verified: #3b6e91;
-  --verified-ink: #1b3a4d;
-  --flag: #cf2d56;
+  /* The same editorial system inverted, not a different one: warm dark
+     ground, warm off-white ink, one accent, layered surfaces carrying depth
+     instead of shadows. Never pure black, for the same reason the light
+     theme is never pure white -- a #000 canvas under white text is the
+     highest-contrast and most fatiguing pairing available.
+
+     This block previously held a light Gainsboro grey (#dcdcda canvas, dark
+     ink). It was an attractive palette, but it was reached through the
+     control labelled "Switch to dark mode" and through `prefers-color-scheme:
+     dark` -- so a reader who asked for dark, at night, got a bright grey
+     page, and the toggle looked broken. A theme has to honour the name of
+     the control that selects it. The old palette is recoverable from git if
+     it is wanted back as a named third theme.
+
+     The accent lightens (#6ea8cd rather than #3b6e91) because it has to
+     carry text contrast against a dark ground, and `--primary-foreground`
+     darkens correspondingly so a filled citation chip stays legible. Every
+     text pairing here clears WCAG AA. */
+  color-scheme: dark;
+
+  --paper: #1a1917;
+  --ink: #eceae4;
+  --mist: #a3a09a;
+  --line: #34322d;
+  --verified: #6ea8cd;
+  --verified-ink: #a8cde6;
+  --flag: #f07089;
 
   --background: var(--paper);
   --foreground: var(--ink);
-  --card: #f2f2f0;
+  --card: #232220;
   --card-foreground: var(--ink);
-  --popover: #f2f2f0;
+  --popover: #232220;
   --popover-foreground: var(--ink);
   --primary: var(--verified);
-  --primary-foreground: #f2f2f0;
-  --secondary: #e6e6e3;
+  --primary-foreground: #12110f;
+  --secondary: #2b2926;
   --secondary-foreground: var(--ink);
-  --muted: #e6e6e3;
+  --muted: #2b2926;
   --muted-foreground: var(--mist);
-  --accent: #e6e6e3;
+  --accent: #2b2926;
   --accent-foreground: var(--ink);
   --destructive: var(--flag);
   --border: var(--line);
   --input: var(--line);
   --ring: var(--verified);
   --chart-1: var(--verified);
-  --chart-2: #6b6b68;
-  --chart-3: #8f8f8b;
-  --chart-4: #b3b3af;
-  --chart-5: #c6c6c3;
-  --sidebar: #d2d2d0;
+  --chart-2: #8f8b81;
+  --chart-3: #6d6a62;
+  --chart-4: #4c4a44;
+  --chart-5: #34322d;
+  --sidebar: #201f1c;
   --sidebar-foreground: var(--ink);
   --sidebar-primary: var(--verified);
-  --sidebar-primary-foreground: #f2f2f0;
-  --sidebar-accent: #f2f2f0;
+  --sidebar-primary-foreground: #12110f;
+  --sidebar-accent: #2b2926;
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: var(--line);
   --sidebar-ring: var(--verified);
@@ -166,6 +186,13 @@
   }
   html {
     @apply font-sans;
+  }
+
+  /* Focus is always visible and never removed -- keyboard navigation is the
+     only way some people use this app, and a focus ring is the only thing
+     telling them where they are. */
+  :focus-visible {
+    outline-offset: 2px;
   }
 
   /* A paper grain, present on every page -- literalizes the product's own
@@ -184,7 +211,9 @@
     background-size: 200px 200px;
   }
 
+  /* Softer on the dark ground: `overlay` lightens as much as it darkens, so
+     the same 0.09 that reads as tooth on cream reads as haze on ink. */
   .dark body::before {
-    opacity: 0.1;
+    opacity: 0.05;
   }
 }

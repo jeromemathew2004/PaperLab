@@ -1,0 +1,17 @@
+# Frontend build context (docker/frontend.Dockerfile, context: ./frontend).
+
+node_modules/
+.next/
+out/
+
+.env
+.env.*
+!.env.example
+
+.git
+.vscode
+.idea
+.DS_Store
+
+.impeccable/
+.playwright-mcp/

@@ -1,16 +1,19 @@
-import { FileText, WarningCircle } from "@phosphor-icons/react";
+"use client";
+
 import type { Citation, ComparisonPayload } from "@/lib/types";
-import { MessageText } from "./message-text";
+import {
+  BulletSection,
+  ContributionTable,
+  DocumentHeader,
+  ProseSection,
+  ReferenceList,
+} from "./research-document";
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mt-6 first:mt-0">
-      <h3 className="text-sm font-semibold text-ink">{title}</h3>
-      <div className="mt-2">{children}</div>
-    </div>
-  );
-}
-
+/** A generated paper comparison. Agreements and disagreements come before
+ * the per-dimension prose deliberately: "where do these papers actually
+ * differ" is the question a comparison is opened to answer, and burying it
+ * under three paragraphs of methods makes the reader do the diffing the
+ * comparison was supposed to do for them. */
 export function CompareDocument({
   comparison,
   onSelectCitation,
@@ -19,89 +22,59 @@ export function CompareDocument({
   onSelectCitation: (citation: Citation) => void;
 }) {
   return (
-    <div>
-      <p className="text-sm text-mist">Comparing on {comparison.focus}</p>
+    <article>
+      <DocumentHeader
+        label="Paper comparison"
+        question={comparison.focus}
+        partial={comparison.partial}
+        critique={comparison.critique}
+      />
 
-      {comparison.critique && !comparison.critique.supported && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg border border-flag/30 bg-flag/5 px-3 py-2">
-          <WarningCircle size={14} weight="regular" className="mt-0.5 shrink-0 text-flag" />
-          <p className="text-xs leading-relaxed text-flag">
-            Some claims in this comparison could not be fully verified against the source passages.
-          </p>
-        </div>
-      )}
+      <ProseSection
+        title="Overview"
+        text={comparison.overview}
+        citations={comparison.citations}
+        onSelectCitation={onSelectCitation}
+      />
 
-      <Section title="Overview">
-        <MessageText text={comparison.overview} citations={comparison.citations} onSelectCitation={onSelectCitation} />
-      </Section>
+      <BulletSection
+        title="Where they disagree"
+        items={comparison.disagreements}
+        citations={comparison.citations}
+        onSelectCitation={onSelectCitation}
+      />
 
-      {comparison.methods && (
-        <Section title="Methods">
-          <MessageText text={comparison.methods} citations={comparison.citations} onSelectCitation={onSelectCitation} />
-        </Section>
-      )}
+      <BulletSection
+        title="Where they agree"
+        items={comparison.agreements}
+        citations={comparison.citations}
+        onSelectCitation={onSelectCitation}
+      />
 
-      {comparison.results && (
-        <Section title="Results">
-          <MessageText text={comparison.results} citations={comparison.citations} onSelectCitation={onSelectCitation} />
-        </Section>
-      )}
+      <ProseSection
+        title="Methods"
+        text={comparison.methods}
+        citations={comparison.citations}
+        onSelectCitation={onSelectCitation}
+      />
 
-      {comparison.conclusions && (
-        <Section title="Conclusions">
-          <MessageText
-            text={comparison.conclusions}
-            citations={comparison.citations}
-            onSelectCitation={onSelectCitation}
-          />
-        </Section>
-      )}
+      <ProseSection
+        title="Results"
+        text={comparison.results}
+        citations={comparison.citations}
+        onSelectCitation={onSelectCitation}
+      />
 
-      {comparison.agreements.length > 0 && (
-        <Section title="Agreements">
-          <ul className="list-disc space-y-1.5 pl-5 marker:text-mist">
-            {comparison.agreements.map((item, index) => (
-              <li key={index}>
-                <MessageText text={item} citations={comparison.citations} onSelectCitation={onSelectCitation} />
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      <ProseSection
+        title="Conclusions"
+        text={comparison.conclusions}
+        citations={comparison.citations}
+        onSelectCitation={onSelectCitation}
+      />
 
-      {comparison.disagreements.length > 0 && (
-        <Section title="Disagreements">
-          <ul className="list-disc space-y-1.5 pl-5 marker:text-mist">
-            {comparison.disagreements.map((item, index) => (
-              <li key={index}>
-                <MessageText text={item} citations={comparison.citations} onSelectCitation={onSelectCitation} />
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      <ContributionTable title="Papers compared" papers={comparison.papers} />
 
-      <Section title={`Papers compared (${comparison.papers.length})`}>
-        <ul className="space-y-2.5">
-          {comparison.papers.map((paper) => {
-            const byline = paper.authors[0]
-              ? `${paper.authors[0]}${paper.authors.length > 1 ? " et al." : ""}`
-              : null;
-            const meta = [byline, paper.year, !paper.sufficient ? "limited coverage" : null, paper.error]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <li key={paper.checksum} className="flex items-start gap-2">
-                <FileText size={14} weight="regular" className="mt-0.5 shrink-0 text-mist" />
-                <div className="min-w-0">
-                  <p className="text-sm text-ink">{paper.title ?? "Untitled paper"}</p>
-                  {meta && <p className="text-xs text-mist">{meta}</p>}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </Section>
-    </div>
+      <ReferenceList citations={comparison.citations} onSelectCitation={onSelectCitation} />
+    </article>
   );
 }

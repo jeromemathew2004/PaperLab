@@ -337,10 +337,181 @@ Running log of what's been built, kept in resume-friendly language. Updated as m
 - Verified the literature-review feature for real after that: submitted a request through the actual browser UI (not curl), watched it fan out across the relevant papers, complete, and render correctly in the reading panel with real data — summary, five papers reviewed with per-paper coverage flags, and the critique warning correctly surfaced for an unsupported claim.
 - Found the entire frontend build sitting uncommitted on disk at the end of the session — nothing from Days 23-25 had ever been committed. Committed it in three commits along real architectural boundaries (scaffold + design tokens + API client, landing page, app shell + chat + literature review) rather than as one undifferentiated dump.
 
-## 2026-08-09 — Day 26 (in progress): paper comparison shipped, experiments page started
+## 2026-08-09 — Day 26 complete: paper comparison, experiments page, agent-trace viewer
 
 - Rewrote `README.md` to describe the shipped product rather than a project-in-progress: dropped the status banner, the built/pending table column, and the roadmap checklist. Caught the rewrite from being simple optimism by verifying the claims against the actual source first — the CLI's real subcommands (`cli/commands/benchmark.py`) and the API's real routers (`api/routers/`) — rather than trusting what the old README said, which had drifted: it marked evaluation and experimentation as unbuilt when both shipped back on Day 22.
 - **Added paper comparison to the frontend**, reusing the literature-review feature's own architecture rather than inventing a second pattern: a job-watcher component, a structured document renderer, and the same wide reading panel. The one genuine design decision was the entry point — a review's input is a topic (something you type into the composer), but a comparison's input is a *set of papers* (something you pick), so it gets a picker dialog over the paper library instead of a composer mode. Shared the per-paper contribution and critique shapes between review and comparison in `lib/types.ts` (`PaperContribution`, `Critique`) rather than keeping two structurally identical types under review-specific names, since `core.agents.compare` and `core.agents.review` both build them from the same `core.agents.papers` fan-out.
 - Verified live through the real browser end to end: picked two papers, set a focus, watched the job complete, opened the full comparison, and followed a citation chip through to its exact source passage — the same citation infrastructure the Q&A chat and the literature review already use, now exercised a third time with no changes needed.
-- Started the experiments/metrics page and stopped partway through by design, at a mid-session boundary rather than mid-file: types, the API client, the two hooks, the job watcher, and the "new experiment" dialog are built, typecheck and lint clean, and are committed — but nothing imports them yet, so there is no `/app/experiments` route to visit. The one implementation note worth keeping: an experiment's job resolves through `result_ref` (a persisted entity's id), not an embedded `result` document the way review/compare jobs do, because an experiment has its own row and its own `GET /v1/experiments/{id}` rather than storing its output on the job. `docs/build-plan.md`'s "Current position" names exactly what's left (list view, detail panel, route, nav) as the next session's starting point.
-- The agent-trace viewer (also part of Day 26) has not been started.
+- Started the experiments/metrics page and stopped partway through by design, at a mid-session boundary rather than mid-file: types, the API client, the two hooks, the job watcher, and the "new experiment" dialog are built, typecheck and lint clean, and are committed — but nothing imports them yet, so there is no `/app/experiments` route to visit. The one implementation note worth keeping: an experiment's job resolves through `result_ref` (a persisted entity's id), not an embedded `result` document the way review/compare jobs do, because an experiment has its own row and its own `GET /v1/experiments/{id}` rather than storing its output on the job.
+- **Finished the experiments page**: `/app/experiments` (new route), a "Chat"/"Experiments" nav pair in `app/app/layout.tsx` with active-link styling, a two-pane list/detail layout matching the chat app's own sidebar+main shell. The list reuses the existing `ExperimentRunWatcher` (headless, settle-only) plus a new purely-presentational `PendingExperimentRow` that polls the same job id for live `detail` rendering — two components sharing one poll rather than one component doing both, since react-query dedupes by query key so the split costs nothing. `MetricsGrid` parses `Evaluation.metrics` (a flat `Record<string, number | number[]>` where `k` lives inside the key, e.g. `recall_at_10`) into a retrieval stat row plus an optional generation row (Faithfulness/Relevance/Latency as mean ± std, only present when the experiment ran a full pipeline rather than scoring retrieval alone). Verified live: ran a real `dense` retrieval-only experiment through the actual dialog, watched the pending row poll to completion, watched it land in the list and auto-select, and read real scores off the benchmark (MRR 52.0%, nDCG@10 42.7%, Recall@10 44.3%, Precision@10 23.2%).
+- **Built the agent-trace viewer.** `ChatMessage` gained a `trace?: TraceEvent[]` field, `useChat.send` now requests `include_trace: true` on every question (free when empty — the linear pipeline records nothing there), and a "View trace" button appears on an assistant message only when its trace is non-empty, opening a new `TracePanel` (the same right-side `Sheet` pattern as `SourcePanel`/`ReadingPanel`) listing every step's agent, step name, and detail key/values. Verified the real data contract without touching the running dev server (which defaults to `linear`, so a normal chat question can't exercise this): started a second, temporary API instance on a spare port with `PIPELINE=agentic`, asked one real question against it with `include_trace: true`, confirmed the response's `trace` array matched `TraceEvent`'s shape exactly (`{agent, step, detail}` — orchestrator plan, retrieval agent fanning out, etc.), then tore the instance down. Separately confirmed against the actual running app that a normal (linear) answer renders with no "View trace" button and no console errors, so the two pipelines' UI stays correctly conditional on real trace data rather than always showing.
+- Day 26 is now fully done: list view, detail panel, route, nav, and the agent-trace viewer — everything `docs/build-plan.md`'s "Current position" named as the next session's starting point.
+
+## 2026-08-09 — Day 27 complete: Docker Compose, verified live
+
+- **Reordered the remaining schedule at the user's request**: Days 29-30 (hardening, smoke test, release to `main`) now come before Day 28 (README + ADRs), so the README gets written once and describes the actually-finished state instead of an anticipated one. Day 27 itself was unaffected — Docker Compose was already first.
+- **Built `docker-compose.yml`**: five long-running services (`postgres`, `redis`, `api`, `worker`, `frontend`) plus a one-shot `migrate` that applies Alembic and exits, with `api`/`worker` waiting on `service_completed_successfully` rather than merely "started" so migrations can never race either of them. `docker/backend.Dockerfile` (shared by `api`/`worker`/`migrate` — one image, three `command:` overrides) and `docker/frontend.Dockerfile` (multi-stage, `npm ci` → `npm run build` → lean runtime copy), both built on `uv`/`uv.lock` and the frontend's own `package-lock.json` respectively, so nothing resolves differently than a local install would.
+- **Two deliberate deviations from a literal "frontend, backend, chromadb, postgres, redis" reading, worked out by actually reading the code rather than assuming the plan's wording was exhaustive:**
+  - No standalone `chromadb` service — `core/retrieval/vector_store/chroma.py` only ever built an embedded, on-disk Chroma client, never an HTTP client to a server, and adding one was a real `core/` change out of scope for a packaging day. A `chroma-data` volume shared between `api` and `worker` mirrors what local dev already does (two OS processes, one directory) rather than introducing anything new.
+  - No `ollama` service — reuses the host's own Ollama via `host.docker.internal`, matching ADR-0005's local-first stance, rather than running a second copy with its own model pull inside Docker. This surfaced a real, previously-invisible gap: `OllamaProvider`'s base URL was hardcoded with no settings override at all (unlike `openai_compatible`'s `LLM_BASE_URL`), so the documented default provider would have been silently unreachable from any container. Fixed with one small, additive, tested change: `AppSettings.ollama_base_url` (env `OLLAMA_BASE_URL`, defaults to the existing hardcoded value) threaded through `build_one_provider`, plus two new unit tests. All four quality gates re-confirmed green after (1228 unit tests, up from 1226).
+- **Verified live, not just built — and a real bug was found doing it.** Brought the stack up on alternate ports (to avoid colliding with this machine's own already-running dev services) and checked every layer for real: a fresh Postgres volume migrated 0001→0006 from empty; `/v1/ready` reported both `database` and `queue` reachable over the compose network; a real PDF uploaded through the containerized API was ingested by the containerized worker (~56s, including the embedding model's first-use download) — proving the shared `uploads-data`/`chroma-data` volumes actually work across the container boundary, not just in theory; a real question got a real cited answer with `metadata.provider: "ollama"`, confirming the container reached the *host's* daemon; the frontend was checked in an actual browser, initially with CORS errors because `NEXT_PUBLIC_API_URL` bakes into the JS bundle at build time and the build had used a different port than the later `up` — a genuine gotcha (build and up must share `API_PORT`/`WEB_PORT`, which `docker compose up --build` guarantees and two separate commands don't), now documented rather than left for someone else to rediscover. Rebuilt with matching ports and confirmed zero console errors, the ingested paper listed correctly.
+- **Recorded, not silently accepted:** the backend image is 8.67GB, because `uv.lock`'s `torch` entry pulls a full separate CUDA dependency set on Linux (`nvidia-cublas`, `-nccl`, `-cusolver`, `triton`, several hundred MB apiece) that the Windows dev machine's own resolution of the same lockfile doesn't carry. Properly trimming this needs a `[tool.uv]` torch-index change in `pyproject.toml` and a lockfile regeneration — a cross-cutting call affecting CI and every Linux contributor, not a Docker-only one — so it's flagged as a follow-up rather than fixed as a drive-by.
+- Two background processes (the long-idle RQ worker from an earlier session, and the first `docker compose build` attempt) were killed simultaneously partway through by what looked like an environment/session reset, unrelated to anything in the build itself — confirmed by checking that the user's real dev services (their own Postgres/Redis/uvicorn/next dev, all still bound to their original ports throughout) were completely unaffected. Restarted both and the retry completed cleanly.
+- The RQ worker I kept restarting in the background across this session (for the dev app, not for Docker) kept getting killed again every 30-60 minutes with clean logs and no error — not a real crash. Tried restarting it via both the Bash tool and PowerShell; both got killed the same way, while everything the user started independently (their own Postgres, Redis, uvicorn, `next dev`) ran the whole session without incident. Points at some lifecycle limit on background tasks launched through my own tooling specifically, not the app, though the exact mechanism isn't something I have visibility into from here.
+- **The user asked, reasonably, whether this instability was a real deployment concern — it wasn't, but the question caught a genuine gap.** None of `docker-compose.yml`'s five services had a `restart:` policy, meaning a real crash in production would leave the stack degraded until someone noticed and ran `docker compose up` by hand. Added `restart: unless-stopped` to everything long-running. Verifying it live was itself instructive: `docker compose kill` on the worker did *not* trigger a restart (correct — Docker treats an admin kill/stop as intentional, not a crash, by design), and `SIGKILL` sent to PID 1 from inside its own container also had no effect (PID 1 of a PID namespace has kernel-level signal immunity from its own namespace, a real Linux behavior). A fully isolated third test (`docker run --restart unless-stopped alpine sh -c "exit 1"`) confirmed the policy works exactly as intended: `RestartCount=5` within 8 seconds. The first two "failures" were testing the wrong thing, not the policy being broken.
+- **Added a PDF viewer, reachable by clicking a paper in the sidebar.** `GET /v1/papers/{id}/file` (new endpoint, `api/routers/papers.py`) serves the original PDF straight from `Paper.storage_path` — already retained on disk since upload, never deleted after ingestion — via `FileResponse` with `content_disposition_type="inline"`; not gated on paper status, since the file exists (and is worth being able to view) even for a `processing` or `failed` paper. Four new unit tests, including one pinning that a paper whose file went missing from disk 404s instead of 500ing. On the frontend: `fetchPaperFile` (a raw blob fetch, not `apiFetch`, which always parses JSON), `usePaperFileUrl` (blob → object URL, revoked on cleanup so an open viewer doesn't leak memory across papers), and `PdfViewer` (a large centered dialog rendering the PDF via a plain `<iframe>` pointed at the object URL — the browser's own built-in PDF viewer does the rendering, no new library needed). `PaperRow` was restructured from one div into two sibling buttons (view + delete) rather than a clickable row wrapping a nested delete button, since a `<button>` cannot contain another `<button>` — the same shape the composer's pasted-content card already uses for the same reason. **A real bug surfaced during verification, unrelated to any of this code being wrong:** the dev API's `--reload` had silently stopped picking up file changes at some earlier point this session (confirmed by checking `/openapi.json` — the new route simply wasn't registered on the running server). A full process restart fixed it immediately. Worth recording as a "the code was right the whole time" lesson: verify the running process before assuming the implementation is broken.
+- **Added a Stop button to the composer, interrupting an answer mid-stream.** The capability already existed — `useChat`'s `cancel()` called `controllerRef.current?.abort()` — but nothing in the UI had ever called it. Wired it to the send button, which now swaps to a stop icon while an answer is actively streaming. Deliberately *not* offered while a literature review or comparison is in flight: those are background jobs with no cancel endpoint, and a stop button that silently does nothing would be worse than no button. **A real bug found and fixed while verifying it live, not before:** clicking Stop early (before any tokens had streamed) left the message stuck in "Thinking…" forever. Network inspection showed the request genuinely was aborted (`net::ERR_ABORTED`) — the bug was that `fetchEventSource` resolves its promise cleanly rather than rejecting when the abort signal fires before a connection is even established, so the original `catch`-block-only handling never ran. Fixed by listening to the abort signal directly (`signal.addEventListener("abort", ...)`) instead of inferring it from how the library's promise happens to settle — robust regardless of which internal path the library takes. Re-verified live after the fix: the button now correctly reverts to "Send question" and the message is marked `done` (not shown as an error) the moment Stop is clicked, even with zero tokens streamed yet.
+- **Recolored the logo from green to the site's own blue accent** (`--verified`, `#3b6e91`), at the user's request, and added it to the chat/experiments app header, which previously showed plain text only (unlike the landing page's nav and footer). Recolored via a per-pixel HSL hue/saturation swap (PowerShell + `System.Drawing`) that preserves each pixel's original lightness, so the icon's existing shading survives rather than flattening to one solid color. **This turned into the longest debugging thread of the session, and the eventual cause was genuinely subtle:** `next/image` generates several resized variants of a source image (different `w=` query-param buckets for different display densities/DPRs), each cached independently. Re-testing kept checking only the one width Playwright's viewport happened to request, which looked fixed every time, while the user's real browser — confirmed even in a fresh incognito window, which rules out all normal browser-side caching — kept showing the old green icon, because a *different* width variant's cached transform had never been regenerated. Diagnosed methodically rather than by repeating "hard refresh": raw file confirmed correct via direct curl, the exact optimizer URL confirmed correct via curl, a cache-bypassing `fetch()` from inside the live page confirmed correct, and only cross-checking *every* plausible width bucket (16 through 256px) individually surfaced that some were still stale. A full `.next` cache wipe plus a clean server restart fixed every variant at once. Recorded as a real lesson: verifying one code path of a multi-variant cache is not the same as verifying the cache.
+- The background-task lifecycle issue from earlier in the session (background processes I start getting killed every 30-90 minutes with clean logs, no error) kept recurring throughout this work, at one point taking down the API, worker, and the just-fixed frontend server simultaneously mid-verification. Kept restarting reactively rather than chasing the root cause further, per the standing conclusion that it's outside what's observable or fixable from this side.
+
+## 2026-08-09 — Days 29-30, partial: structured request logging, CI re-confirmed green
+
+- **Added structured (JSON) request logging, closing a real gap rather than a cosmetic one.** The API process had no logging configuration at all: Python's root logger defaults to `WARNING` with no formatter, so every `.info()` call already written across `core/` (retrieval timing in `core/retrieval/corpus.py`, labelling progress in `core/evaluation/labelling.py`) was being silently dropped, not merely unstructured. `api/logging_config.py` (`_JsonFormatter`, `configure_logging`) renders one JSON object per log line — timestamp, level, logger, message, `request_id`, plus any `extra=` fields passed by the caller — so nothing has to special-case which fields exist. `api/middleware/request_logging.py` (`RequestLoggingMiddleware`) generates or honors an incoming `X-Request-ID`, stores it in a `contextvars.ContextVar` for the life of the request, and logs "request started"/"request completed"/"request failed" with method, path, status, and duration. A `logging.Filter` (`RequestIdFilter`) injects the active id into every log record anywhere in the process, so a `core/` module's existing log call becomes correlated for free, with no call site changed.
+- **Middleware order is load-bearing, and got it right the first time by reasoning about it rather than trial-and-error:** request logging is added *first* — before CORS, rate limiting, and auth — so a request any of those rejects is still a request, still worth a correlation id and a logged outcome. `configure_logging()` runs once at import time in `api/main.py`, deliberately outside `create_app()`, since that factory also builds test apps (`tests/unit/api/conftest.py`) and reconfiguring the root logger on every one of those would be a real, if harmless, side effect.
+- **Testing the failure path needed a bare Starlette app instead of the real one, and that's a permanent property of this codebase, not a testing shortcut.** This project's own catch-all exception handler (`api/exceptions/handlers.py`) turns every unhandled error into a response before it would ever re-reach `RequestLoggingMiddleware` as a raised exception — so "request failed" can never actually fire through the full app. Documented in the test module's own docstring so a future reader doesn't mistake the bare-app test for laziness. 15 new tests total (`tests/unit/api/test_request_logging.py`): the middleware's header behavior, the failure path, the id filter, the JSON formatter, and `configure_logging`'s idempotency.
+- New setting: `LOG_LEVEL` (`api/config.py`, default `INFO`), documented in `.env.example`. Verified live via `curl` against the real running dev server: response carries `X-Request-ID`, and the process's stdout shows one JSON line per request with a matching `request_id`.
+- **Re-confirmed CI green by replicating its exact job definitions locally, not by trusting the last pushed run.** Read `.github/workflows/ci.yml` directly rather than assuming what it does: the `quality` job runs `ruff check`, `ruff format --check`, `mypy`, then `pytest -m "not integration"`; the `persistence` job runs `alembic upgrade head` → `alembic downgrade base` → `pytest -m postgres` against a real PostgreSQL service container. Ran the same four quality-gate commands locally (164 source files type-checked clean, 1247 tests passed) and the same migration-reversibility check against the project's own throwaway test database (`alembic downgrade base` walked cleanly back through all six migrations to empty, `alembic upgrade head` walked forward again, `pytest -m postgres` — 35 passed — both before and after the round-trip, leaving the schema at head afterward exactly as local dev expects it). This is a stronger check than "the last commit's CI run succeeded," since it also verifies the *uncommitted* work from this session against the same gates CI will apply once it's pushed.
+- Explicitly did not commit or push: the user's instruction was "catch the docs up first then do everything else except pushing to main," and no separate instruction to commit was given, so this session's changes remain in the working tree, verified but unstaged.
+
+## 2026-08-09 — Day 28 complete: README and ADR caught up to the actually-shipped product
+
+- **`README.md` (the `develop`-branch, contributor-facing one) was stale against Days 26-27's work**, not wrong so much as silent about entire features. Rewrote the "Web frontend" bullet list to name paper comparison, the experiments page (with its agent-trace viewer), the PDF viewer, and the Stop-generating button — none of which existed when the README was last rewritten (Day 22) even though all four had since shipped and been verified live.
+- **The single biggest gap: Docker Compose — the primary way to run the whole platform since Day 27 — was not mentioned anywhere in the README.** Added a "Run the whole platform with Docker Compose" quick-start ahead of the existing `uv sync` path, with the two things someone would actually get stuck on: no `.env` is required to start (every default is Docker-safe), and answering a question needs an Ollama daemon reachable on the *host* since the compose file deliberately runs no `ollama` container of its own. Cross-linked to ADR-0005 rather than re-explaining the reasoning a second time.
+- **Added a dated amendment to `docs/adr/0005-local-first-hosting.md`** rather than a new ADR, since the underlying decision (local-only hosting, zero marginal cost) didn't change — only its as-built shape did. The original ADR text was written 2026-08-05, before `docker-compose.yml` existed, and described the intended stack aspirationally ("frontend, backend, chromadb, postgres, redis"). The amendment records the two real deviations that came out of actually building it on Day 27 — no standalone `chromadb` service (embedded/on-disk Chroma was the only thing `core/` ever built, and adding a server mode is a `core/`-level change, not a packaging one) and no `ollama` service (reuses the host's daemon via `host.docker.internal`, needing the new `OLLAMA_BASE_URL` setting) — as the kind of non-obvious call this ADR exists to govern, along with the live verification that backed both.
+- Added a short "Every request is logged and correlated" bullet under "Design constraints" for the structured JSON logging shipped in the Days 29-30 pass, so the README's own feature list doesn't lag behind what already exists in the code and `.env.example`.
+- **Confirmed, rather than assumed, what `main` actually needs.** The user asked to reaffirm that `main` carries only `README.md` and `LICENSE` — checked the live `main` tree directly (`git ls-tree -r main --name-only`) rather than trusting memory of the branch-rule doc, and confirmed it already holds exactly those two files and nothing else. No change was needed there; this was a verification, not a fix. The one real, already-flagged defect on `main` (its README's relative links to `PRD.md`/`system_design_document.md`/etc. are broken, since those files never exist on that branch) remains open — it belongs to the release step, not Day 28, since fixing it means editing content that lives only on `main`.
+- Did not touch `main` and did not commit or push: this session's instruction was "do day 28 tasks," and the release copy to `main` is explicitly a later step (Days 29-30) that has not been requested.
+
+## 2026-08-10 — Frontend audit: correctness pass, citation surface, and the missing product surfaces
+
+A systematic audit of the whole frontend against the real backend contracts,
+fixing as it went rather than producing a findings list. Nine areas, worked
+P0 → P3. Backend untouched (1247 unit tests still green, ruff clean); every
+change is in `frontend/`.
+
+- **Three P0 correctness bugs, all silent — the worst one cost money.**
+  `streamAnswer` never set `openWhenHidden`, so `fetchEventSource`'s default
+  `visibilitychange` handler aborted the request when the tab was hidden and
+  called `create()` again when it came back — **re-POSTing the whole question,
+  paying for the answer a second time, and appending the second stream's
+  tokens onto the first**. The module's own docstring already promised "never
+  auto-retries… retrying blind risks silently re-running it"; the code had
+  been contradicting it since the file was written. `useJobPoll`'s
+  `refetchInterval` returned `false` whenever `query.state.data` was falsy —
+  which includes *before the first successful fetch* — so a single transient
+  failure (a poll losing the race with the job row, a dropped response) killed
+  polling permanently and stranded the upload/review/comparison/experiment
+  spinner forever. And `apiFetch`'s error path read `body.error.code` without
+  guarding `body.error`, so any non-2xx response carrying valid JSON that
+  isn't the error envelope threw a `TypeError` *out of the error handler*,
+  replacing a usable message with "Cannot read properties of undefined".
+- **Citations became a product surface instead of footnotes**, which is the
+  single largest UX gap the audit found. `useChat` was never requesting
+  `include_chunks`, so the entire retrieval side of every answer — which the
+  API had been willing to return all along — was simply thrown away. Now: a
+  **Sources** block under each answer grouping cited passages by paper (paper
+  titles resolved from `document_checksum` against the library list already in
+  the react-query cache, so no extra request and no second copy of state); a
+  **provenance line** stating grounded/not-grounded, pipeline, sub-question
+  count, `N retrieved → M used`, and the model; and an **Evidence panel**
+  listing every retrieved passage in rank order with its score, marked with
+  whether it survived reranking into the prompt. That last one is the view
+  that distinguishes "retrieval found nothing relevant" from "retrieval was
+  fine and the model ignored it" — two failures with completely different
+  fixes that were previously indistinguishable from the UI. `SourcePanel` now
+  names the paper a passage came from; "Methodology · p. 4" is unverifiable
+  when the library holds seventeen papers.
+- **Whole features existed in the API client and were reachable from nowhere.**
+  `getPaper`, `listChunks` and `reindexPaper` had clients and (for reindex) a
+  hook, with zero call sites — so extracted metadata, indexing status and the
+  repair path for a mis-parsed paper were all invisible. Added a paper detail
+  panel (authors/year/DOI/keywords/abstract/checksum, chunk count, a preview of
+  the indexed passages, status, and Open PDF / Reindex / Delete). Missing
+  fields render as "not extracted" rather than blank, because a missing title
+  is a *real extraction outcome* worth seeing — and the reason the Reindex
+  button beside it matters. Delete moved out of the list row and behind a
+  confirmation: losing a paper's vectors to a mis-click on a 14px icon is not
+  recoverable without re-uploading and re-indexing.
+- **The app was unusable on a phone.** The paper library and the workspace nav
+  were both `hidden sm:*` with no alternative, so a phone could not see, open,
+  reindex or delete a paper at all, and could not reach Experiments. The
+  library is now a sheet below `lg`; the experiments page stacks instead of
+  holding a fixed 320px column beside a metrics grid. **Verified in a real
+  browser at 390px, which is how two genuine overflow bugs were caught** — the
+  header wordmark colliding with the nav, and, more interestingly, the
+  comparison table's `sr-only` "(best)" markers: `sr-only` is `position:
+  absolute`, and an absolutely positioned box is clipped by an ancestor scroll
+  container only if its *containing block* is inside it, so with no positioned
+  ancestor those two invisible one-pixel spans resolved against the initial
+  containing block, escaped the table's scroller at its scrolled-out x offset,
+  and made the entire page scroll sideways. Fixed by making the table a
+  containing block. Worth remembering: `sr-only` inside horizontally scrolled
+  content needs a positioned ancestor.
+- **`/app/system`, a new read-only page**, surfacing `GET /v1/config` — which
+  previously existed only inside the new-experiment dialog. Shows the active
+  embedding model / retriever / reranker / pipeline / provider with every
+  registered alternative beside it, live Postgres and Redis reachability from
+  `/v1/ready`, and which providers hold credentials. Deliberately read-only and
+  says so on the page: configuration comes from the process environment and has
+  no write endpoint, so a settings form would either lie about taking effect or
+  require inventing an API. The honest answer is "to compare two
+  configurations, run an experiment", which links to the page that does.
+  `getReadiness` deliberately bypasses `apiFetch`, since `/v1/ready` answers
+  503 *with the answer in the body* — naming the dead dependency is the entire
+  point of the endpoint, and treating it as a transport error would discard it.
+- **Evaluation got the comparison it existed for.** An experiment read alone
+  says "hybrid scored 0.71", which is not a finding; the finding is "hybrid
+  beats dense by 0.09 nDCG on the same benchmark at the same k". Added a
+  cross-run table with the best value per column marked, keeping metrics scored
+  at different depths in separate columns since Recall@5 and Recall@10 are not
+  comparable. Metric tiles gained definitions on hover and a 0-1 track, and
+  repeated measurements now show their range alongside mean ± std — 0.80 ± 0.02
+  and 0.80 ± 0.25 are different claims and only the second says the pipeline is
+  unstable.
+- **The "dark" theme rendered a light grey page** (`#dcdcda` canvas, dark ink).
+  It was a deliberate, attractive palette, but it was reached through the
+  control labelled "Switch to dark mode" *and* through `prefers-color-scheme:
+  dark`, so anyone asking for dark at night got a bright grey page and a toggle
+  that looked broken. Replaced with a real dark palette in the same warm
+  editorial system (accent lightened to carry text contrast,
+  `--primary-foreground` darkened so filled citation chips stay legible, every
+  pairing clearing AA), plus `color-scheme` on both themes so scrollbars and
+  the native PDF viewer in the paper preview follow along. The old palette is
+  one `git show` away if it is wanted back as a named third theme.
+- **The landing page's footer advertised a company that does not exist** —
+  Pricing, Careers, a Blog, a Help centre, Changelog and three social accounts,
+  fourteen `href="#"` placeholders in total. On a project whose entire pitch is
+  that every claim resolves to a real source, that footer was the one thing on
+  the page that could not survive being clicked. Trimmed to links that go
+  somewhere. Capabilities expanded from four items to the full pipeline
+  (ingestion → retrieval → answering → evaluation), since the page was silent
+  on metadata extraction, reranking, versioned embeddings, async jobs,
+  benchmarking and swappable providers.
+- **Accessibility and performance, done as part of the work rather than after
+  it:** the composer textarea had no label at all; secondary answer actions
+  were `opacity-50` mist (~2.5:1, failing AA, and only legible on hover); no
+  skip link; no `aria-live` on a streaming answer; no route-level `error.tsx`
+  or `not-found.tsx`. On performance: every streamed token re-rendered the
+  entire transcript including the citation-marker scan of every completed
+  answer above it (memoized), smooth `scrollIntoView` fired per token and
+  hijacked the scroll position when reading back (swapped for `auto`, and only
+  when already pinned to the bottom), react-query retried 404s three times and
+  refetched everything on window focus (retry policy now skips 4xx),
+  `@phosphor-icons/react` — a ~9,000-icon barrel that is *not* on Next's
+  default optimize list — added to `optimizePackageImports`, and
+  `use-ask-question.ts` deleted as dead code duplicating `useChat`'s state
+  machine.
+- **Verified against a throwaway mock API rather than only against the type
+  checker.** Postgres/Redis/Ollama were not running, so a ~250-line Node mock
+  shaped from `api/schemas/*.py` (including a real SSE token stream) was stood
+  up in the scratchpad to exercise the new surfaces with realistic payloads —
+  streaming answer, citation chips, source panel, evidence panel, paper detail,
+  experiment comparison, system page — at 1440px and 390px, in both themes,
+  with a clean console and a checked tab order. The mock is not part of the
+  repo. Checks run: `tsc --noEmit`, `eslint`, `next build` (all clean), plus
+  `pytest -m "not integration"` (1247 passed) and `ruff check` to confirm the
+  backend was untouched. **There is no frontend test runner configured** — no
+  vitest/jest/playwright-test in `frontend/package.json` — so "run the frontend
+  tests" could not be honoured as such; the browser verification above is what
+  stands in for it, and a real component-test setup is the obvious next
+  frontend investment.

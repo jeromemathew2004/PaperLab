@@ -25,18 +25,24 @@ export function authHeaders(): Record<string, string> {
 }
 
 async function parseError(response: Response): Promise<never> {
-  let body: ErrorEnvelope | null = null;
+  let body: Partial<ErrorEnvelope> | null = null;
   try {
-    body = (await response.json()) as ErrorEnvelope;
+    body = (await response.json()) as Partial<ErrorEnvelope>;
   } catch {
     // Not JSON -- a proxy error page or an empty body. Fall through to the
     // generic message below.
   }
+  // Every field is read optionally, not just `body`. A non-2xx response can
+  // be valid JSON that is *not* the error envelope: `/v1/ready` answers 503
+  // with its own readiness body, and a gateway can return its own JSON.
+  // Reaching into `body.error.code` on either threw a TypeError out of the
+  // error path itself, replacing a usable message with "Cannot read
+  // properties of undefined".
   throw new ApiError(
     response.status,
-    body?.error.code ?? "unknown_error",
-    body?.error.message ?? response.statusText,
-    body?.error.details ?? null,
+    body?.error?.code ?? "unknown_error",
+    body?.error?.message ?? response.statusText ?? `Request failed (${response.status}).`,
+    body?.error?.details ?? null,
   );
 }
 

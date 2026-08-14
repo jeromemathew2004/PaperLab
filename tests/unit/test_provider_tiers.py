@@ -25,6 +25,7 @@ import pytest
 from core import services
 from core.agents.pipeline import AgenticPipeline
 from core.llm.fallback import FallbackProvider
+from core.llm.ollama import DEFAULT_OLLAMA_BASE_URL
 from core.retrieval.bm25 import BM25Retriever
 from core.services import AppSettings, build_heavy_provider, build_pipeline, build_provider
 
@@ -124,6 +125,24 @@ class TestAgenticWiring:
     def test_critique_escalates(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
         assert orchestrator._critique is not None
         assert orchestrator._critique._provider.name == "groq"
+
+
+class TestOllamaBaseUrl:
+    """Where the daemon is reached is configurable -- a container's own
+    localhost is never the host's, so a Dockerized deployment must be able to
+    point this elsewhere (docker-compose.yml sets it to reach the host)."""
+
+    def test_defaults_to_the_provider_own_default(self, tmp_path: Path) -> None:
+        provider = build_provider(settings(tmp_path))
+
+        assert provider.base_url == DEFAULT_OLLAMA_BASE_URL  # type: ignore[attr-defined]
+
+    def test_is_overridable(self, tmp_path: Path) -> None:
+        resolved = settings(tmp_path, ollama_base_url="http://host.docker.internal:11434")
+
+        provider = build_provider(resolved)
+
+        assert provider.base_url == "http://host.docker.internal:11434"  # type: ignore[attr-defined]
 
 
 class TestLinearWiring:

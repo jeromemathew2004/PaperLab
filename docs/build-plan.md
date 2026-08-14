@@ -75,30 +75,247 @@ Do not release until the full feature set is usable end to end.
 
 ## Current position
 
-**Last completed (partial, resume here):** Day 26, in progress. Paper
-comparison shipped and is verified live: a composer icon opens a picker
-dialog over the paper library (2-10 ready papers, an optional focus), and a
-completed comparison renders inline and in the wide reading panel, citation
-chips and all -- tested through the real browser, including following a
-citation chip to its exact source passage. `PaperContribution`/`Critique` in
-`lib/types.ts` are now shared between the review and comparison payloads
-rather than duplicated under review-specific names.
+**Last completed (resume here):** a full frontend audit-and-fix pass
+(2026-08-10), worked P0 -> P3 across architecture, routing, API integration,
+state, styling, responsiveness, accessibility, every workflow surface, and
+performance. See `PROGRESS.md`'s entry of that date for the full account. The
+parts that change how the rest of the build should be read:
 
-The experiments/metrics page is **groundwork only, not a working page**:
+- **Three silent P0 bugs are fixed.** `streamAnswer` lacked `openWhenHidden`,
+  so hiding the tab mid-answer aborted the stream and **re-POSTed the whole
+  question** on return -- paying twice and concatenating two streams into one
+  message. `useJobPoll` stopped polling permanently after any failed poll
+  (its `refetchInterval` returned `false` while `data` was undefined), which
+  strands every job-backed flow. `apiFetch` threw a `TypeError` out of its own
+  error path on any non-2xx JSON body that isn't the error envelope.
+- **New frontend surfaces:** `/app/system` (read-only view of `GET /v1/config`
+  plus `/v1/ready`), a paper detail panel wiring up the previously-unreachable
+  `getPaper`/`listChunks`/`reindexPaper` clients, an evidence panel over
+  `include_chunks` (which `useChat` had never been requesting), an answer
+  sources block, and a cross-run experiment comparison table.
+- **`.dark` is now a real dark theme.** It previously held a light grey
+  palette (`#dcdcda` canvas), reached via a control labelled "Switch to dark
+  mode" and via `prefers-color-scheme: dark`. Recoverable from git history if
+  it is wanted back as a named third theme.
+- **Still open, and deliberately not invented:** there is no frontend test
+  runner in `frontend/package.json`, so the verification for this pass was a
+  browser session against a throwaway mock API plus `tsc`/`eslint`/`next
+  build`. A component-test setup is the obvious next frontend investment.
+
+**Previously:** Day 28, complete -- `README.md` (the
+`develop`-branch, contributor-facing one) now describes the platform as it
+actually stands after Days 26-27: paper comparison, the experiments page,
+the agent-trace viewer, the PDF viewer and Stop button in "Web frontend";
+a "Run the whole platform with Docker Compose" quick-start in "Getting
+started" (previously absent entirely, despite Docker Compose being the
+primary way to run the whole stack since Day 27); structured request
+logging noted under "Design constraints". `docs/adr/0005-local-first-hosting.md`
+gained a dated amendment recording the two deliberate Docker Compose
+deviations (no standalone `chromadb` service, no `ollama` service) as
+as-built decisions rather than the pre-Docker aspirational text it
+originally carried. **Only `main`'s own README + `LICENSE` ever ship there** --
+confirmed against the actual `main` tree, not assumed. Still open: the
+one small pre-existing defect on `main` itself (broken relative doc links in
+its README) and the actual release copy, both deferred to the release step
+below, not part of Day 28's scope.
+
+**Previously:** Days 29-30 hardening, partial -- structured
+request logging is done, and the full checkout has been re-verified against
+CI's own job definitions rather than assumed green. Still open from the
+Days 29-30 scope: a broader smoke-test writeup and the actual release copy to
+`main` (explicitly out of scope for this pass at the user's request -- "do
+everything else except pushing to main").
+
+**Structured (JSON) request logging**, closing a real gap: the API process
+had no logging configuration at all before this -- Python's root logger
+defaults to `WARNING` with no formatter, so every existing `.info()` call
+across `core/` (retrieval timing, labelling progress) was being silently
+dropped, not merely unstructured. `api/logging_config.py` (`_JsonFormatter`,
+`configure_logging`) and `api/middleware/request_logging.py`
+(`RequestLoggingMiddleware`, a `ContextVar`-backed request id, `RequestIdFilter`)
+now give every log line a stable JSON shape plus a `request_id` that
+correlates one request's whole lifecycle -- across whichever `core/` modules
+it touches -- into one greppable set, including under concurrent traffic.
+Wired in as the *first* middleware (`api/main.py`), ahead of CORS/rate-limit/
+auth, so a request rejected by any of those is still logged with a
+correlation id. `configure_logging()` runs once at import time, not inside
+`create_app()`, so building a test app repeatedly never reconfigures the root
+logger. New setting: `LOG_LEVEL` (`api/config.py`, `.env.example`). 15 new
+tests (`tests/unit/api/test_request_logging.py`), including the failure path
+tested against a bare Starlette app rather than the full harness, since this
+project's own catch-all exception handler converts every unhandled error to
+a response before it would reach this middleware as a raised exception --
+verified live via `curl`, confirming both the header and the JSON body shape.
+
+**Confirmed CI green by replicating its exact job definitions locally**,
+rather than only checking the last pushed commit's run: `ruff check`,
+`ruff format --check`, `mypy` (164 source files), `pytest -m "not integration"`
+(1247 passed) for the `quality` job; `alembic upgrade head` →
+`alembic downgrade base` → `alembic upgrade head` (migrations reversibility,
+matching `.github/workflows/ci.yml`'s `persistence` job exactly) plus
+`pytest -m postgres` (35 passed, both before and after the downgrade/upgrade
+round-trip) for the `persistence` job. All green locally, matching the last
+real CI run (`completed success`) on GitHub.
+
+**Previously:** Day 27, complete -- ahead of Days 29-30 and
+Day 28 in the reordered schedule (see Week 4 below): hardening/release now
+comes before README/ADRs, so the README describes the actually-finished
+state. Docker Compose: `docker compose up --build` starts the whole platform
+from a bare checkout. Five long-running services (`postgres`, `redis`, `api`,
+`worker`, `frontend`) plus one short-lived `migrate` that applies Alembic and
+exits -- `api`/`worker` wait for it to *succeed*, not merely start
+(`service_completed_successfully`), which is what keeps migrations from
+racing either of them.
+
+**Two deliberate deviations from a literal "frontend, backend, chromadb,
+postgres, redis" reading, both recorded rather than silently decided:**
+
+- **No standalone `chromadb` service.** `core/retrieval/vector_store/chroma.py`
+  was only ever built on `langchain_chroma.Chroma(persist_directory=...)` -- an
+  embedded, on-disk client, never an HTTP client to a running server -- and
+  adding one is a real `core/` change this day did not make. Embedded Chroma
+  already runs as two separate OS processes sharing one directory in local dev
+  (the API and `rag worker`); a `chroma-data` volume shared between the `api`
+  and `worker` containers is that same arrangement, not a new risk. Verified,
+  not assumed: uploaded a real paper through the containerized API and watched
+  the containerized worker ingest it successfully, proving both the shared
+  `uploads-data` and `chroma-data` volumes actually work across the container
+  boundary.
+- **No `ollama` service.** Reuses whatever Ollama the host already runs
+  (ADR-0005) via `host.docker.internal`, rather than running a second copy
+  inside Docker with its own multi-gigabyte model pull. This needed one real,
+  small code change: `OllamaProvider`'s base URL was hardcoded
+  (`core/llm/ollama.py`'s `DEFAULT_OLLAMA_BASE_URL`) with no settings-level
+  override, unlike `openai_compatible`'s `LLM_BASE_URL`. Added
+  `AppSettings.ollama_base_url` (env `OLLAMA_BASE_URL`, defaults to the
+  existing hardcoded value, so this is additive, not a behavior change for
+  anyone not setting it) and wired it through `build_one_provider`, mirroring
+  the existing `openai_compatible` pattern exactly. Two new unit tests
+  (`tests/unit/test_provider_tiers.py::TestOllamaBaseUrl`) pin the default and
+  the override. `docker-compose.yml` sets it to
+  `http://host.docker.internal:11434`, with `extra_hosts:
+  host-gateway` on `api`/`worker` so that resolves on Linux too (Docker
+  Desktop already resolves it without that line).
+
+**Config layering:** `.env` at the repo root (if present -- `required: false`,
+so a bare checkout with none still starts on every setting's built-in default)
+loads into `api`/`worker`/`migrate` via `env_file:`, exactly the file local
+dev already uses -- so a host's LLM provider keys and preferences carry over
+into Docker for free. `environment:` then overrides only what Docker
+networking genuinely requires (`DATABASE_URL`, `REDIS_URL`,
+`OLLAMA_BASE_URL`, `CORS_ORIGINS`, the `*_DIR` paths) -- those win regardless
+of what a stale local `.env` might contain, since Compose's `environment:`
+beats `env_file:` for the same key.
+
+**Live-verified, not just built:** a fresh `postgres` volume migrated
+0001 through 0006 from empty; `/v1/health`, `/v1/ready` (`database: ok`,
+`queue: ok`), and `/v1/config` (correctly showing every provider key picked
+up from the host's `.env`) all responded correctly; a real PDF uploaded
+through the containerized API was ingested by the containerized worker
+(~56s including the embedding model's first-use download) and became askable
+-- a real question got a real cited answer, `metadata.provider: "ollama"`
+confirming the container actually reached the host daemon; the frontend
+container was checked in a real browser with zero console errors, the
+ingested paper listed correctly. **One real bug found and fixed during that
+verification, not before:** `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_API_KEY` are
+baked into the frontend's JS bundle at *build* time (this is a
+client-rendered app; the browser calls the API directly), so `API_PORT`/
+`WEB_PORT` must be the same at build and at up -- `docker compose up --build`
+guarantees that in one command; building and starting as two separate
+commands with different values (what the verification pass did first, to
+avoid colliding with this machine's own already-running dev services) does
+not, and silently points the browser at the wrong port. Worth knowing before
+hitting it as a real user, so it is recorded here rather than only in this
+session's history.
+
+**Known, recorded trade-off, not a defect:** the backend image is 8.67GB.
+`uv.lock`'s `torch` entry carries `sys_platform == 'linux'` markers pulling a
+full separate CUDA dependency set (`nvidia-cublas`, `-cusparse`, `-nccl`,
+`-cusolver`, `triton`, ...) that do not apply on this project's Windows dev
+machine, where the same lockfile resolves a single bundled wheel instead --
+so this is a difference the lockfile already encoded, not something Docker
+packaging introduced. Trimming it to CPU-only needs a `[tool.uv]` torch-index
+change in `pyproject.toml` plus a `uv.lock` regeneration -- a cross-cutting
+dependency-resolution decision affecting CI and every Linux contributor, not
+a Docker-only one, so it is flagged as a follow-up rather than done silently
+here. `docker compose build` takes several minutes and downloads several
+gigabytes accordingly, once per machine (cached after).
+
+**All four quality gates clean throughout:** ruff, ruff format, mypy (163
+source files), and **1228 unit tests** (1226 plus the two new
+`ollama_base_url` tests) -- verified after the `core/services.py` change,
+not only after the Docker work.
+
+**Follow-up the same day, prompted by a user question about production
+robustness:** none of the five services had a `restart:` policy. Added
+`restart: unless-stopped` to everything long-running (`postgres`, `redis`,
+`api`, `worker`, `frontend`); `migrate` deliberately keeps none, since it is
+a one-shot job meant to exit once it succeeds. **Verified live, and the
+verification itself surfaced a real methodology lesson:** the first attempt
+(`docker compose kill` on the `worker` container) did *not* trigger a
+restart (`RestartCount` stayed `0`) -- correctly, it turns out, not a bug.
+Docker treats an admin-issued `kill`/`stop` as an intentional shutdown the
+restart policy must not fight, by design (otherwise `docker stop` would be
+unable to actually stop anything with this policy set). A second attempt
+sending `SIGKILL` to PID 1 *from inside* the same container also had no
+effect, for an unrelated reason confirmed by inspection: PID 1 of a PID
+namespace has kernel-level signal immunity from processes inside its own
+namespace, even against `SIGKILL` -- a real Linux behavior, not a Docker
+quirk. A minimal, fully isolated third test (`docker run --restart
+unless-stopped alpine sh -c "exit 1"`, unrelated to this project's own
+containers) settled it unambiguously: `RestartCount=5` within 8 seconds --
+Docker restarts a container whose own process exits on its own, repeatedly,
+immediately. That is the actual production scenario (an unhandled
+exception, an OOM kill from the kernel) the policy exists for, and it is
+confirmed to work; the two "failed" tests earlier were misdirected, not the
+policy failing.
+
+**Three more features shipped the same day, ahead of the Days 29-30 pass
+below** (full account in `PROGRESS.md`'s Day 27 entry): a **PDF viewer**
+(`GET /v1/papers/{id}/file` + a dialog rendering it via a plain `<iframe>`,
+no new library) reachable from the sidebar; a **Stop button** on the
+composer, wired to the `cancel()` capability that already existed but had
+never been called from the UI; and the **logo recolored to the site's blue
+accent** and added to the app header. Two real bugs were found and fixed
+while verifying the last two live, neither a defect in the new code itself:
+`fetchEventSource` resolves cleanly rather than rejecting when aborted
+before a connection opens, which left a stopped message stuck
+"streaming" forever until fixed by listening to the abort signal directly;
+and `next/image` caches each resized variant of a source image
+independently, so confirming only one width bucket looked like a fix while
+others stayed stale until a full `.next` wipe cleared all of them.
+
+**Previously:** Day 26, complete. The experiments/metrics page is now a working page, not groundwork.
 `lib/types.ts` (`Experiment`, `Evaluation`, `ConfigResponse`),
 `lib/api/experiments.ts` + `config.ts`, `use-experiments.ts` + `use-config.ts`,
 `ExperimentRunWatcher` (resolves via a job's `result_ref`, unlike review/
 compare's embedded-document jobs, because an experiment is a persisted
 entity with its own `GET /v1/experiments/{id}`), and `NewExperimentDialog`
 (retriever/reranker/pipeline options read from `GET /v1/config`'s `available`
-map, not hardcoded) all exist and typecheck/lint clean, but nothing imports
-them yet. **Next session starts with:** the experiment list/row view, a
-detail panel rendering `Evaluation.metrics` (scalar retrieval metrics vs.
-mean±std stochastic ones -- `faithfulness_mean`/`_std`/`_observations` etc.,
-see `core/evaluation/experiment.py:246-258`), the `/app/experiments` route,
-and nav in `app/app/layout.tsx` to reach it from `/app`. The agent-trace
-viewer (also Day 26) has not been started at all -- the trace is already
-persisted on `Answer`/`Job`, this is purely a rendering surface.
+map, not hardcoded) were already built; this session added `/app/experiments`
+(the route), a two-pane list/detail layout (mirroring the chat app's own
+sidebar+main shell), `ExperimentRow` + `PendingExperimentRow` (the latter a
+new purely-presentational poller sharing `ExperimentRunWatcher`'s query-key
+cache rather than duplicating its settle logic), `MetricsGrid` (parses
+`Evaluation.metrics` -- scalar retrieval metrics vs. mean±std stochastic ones,
+`faithfulness_mean`/`_std`/`_observations` etc., see
+`core/evaluation/experiment.py:246-258` -- into a stat grid), and nav in
+`app/app/layout.tsx` to reach it from `/app`. **Verified live:** ran a real
+`dense` retrieval-only experiment through the actual dialog end to end --
+pending row polling, completion, auto-select, real scores rendered
+(MRR 52.0%, nDCG@10 42.7%, Recall@10 44.3%, Precision@10 23.2%).
+
+The agent-trace viewer (also Day 26) is built too: `ChatMessage.trace`,
+`include_trace: true` requested on every question (empty for `linear`, so
+free by default), a "View trace" button that only appears when a message's
+trace is non-empty, and `TracePanel` (a `Sheet`, the same pattern as
+`SourcePanel`/`ReadingPanel`) rendering each step's agent/step/detail. The
+real data contract was verified without touching the running dev server
+(default pipeline is `linear`): a second, temporary API instance on a spare
+port with `PIPELINE=agentic` confirmed a real response's `trace` array
+matches `TraceEvent`'s shape exactly, then was torn down. The normal
+(`linear`) chat flow was separately confirmed live to render with no stray
+trace button and no console errors.
 
 Also fixed this session: a real worker-deadlock bug found while verifying
 the literature review live -- two duplicate `rag worker` processes had
@@ -1471,8 +1688,10 @@ both defects found the first time real credentials were configured.
   generation experiment), but the finer breakdown the PRD asks for —
   Token Usage, Retrieval Time and Generation Time as separate numbers, not
   one end-to-end figure — is not built and has no home yet.
-- `experiments/` and `frontend/` are still scaffolded with docstring-only
-  `__init__.py` files.
+- `experiments/` (the top-level Python package in `system_design_document.md`
+  §9's folder structure, distinct from the frontend's `/app/experiments`
+  page) is still unbuilt. `frontend/` is no longer scaffolded — see Days
+  23-26 above.
 - Retrieval-benchmark relabelling is paused at 41 queries / 17 papers, 7%
   validated — well under `PRD.md` §8's 20% floor. Resuming it and validating a
   sample changes the numbers `benchmarks/baseline.json` records (see the CI
@@ -1604,15 +1823,26 @@ component ships one or two implementations behind a clean interface.
 - **Days 23-25** Frontend — upload/browse/delete, ask + citations + retrieved-chunk
   viewer, literature review, paper comparison. Use an existing component library
   rather than bespoke design.
-- **Day 26** Frontend — experiments/metrics page + agent-trace viewer (the trace
-  is already persisted; this surfaces it).
-- **Day 27** Docker Compose — frontend, backend, chromadb, postgres, redis; one
-  command to start.
-- **Day 28** README + any ADRs for non-obvious calls made mid-build.
-- **Days 29-30** End-to-end hardening. Structured request-level logging if it
-  has not already landed. Full user-journey smoke test by hand through the
-  frontend, not just API calls. Confirm CI green. Release to `main` via the
-  allowlist copy above.
+- **Day 26** ✅ Frontend — experiments/metrics page (`/app/experiments`: list,
+  detail panel with `MetricsGrid`, new-experiment flow, nav) + agent-trace
+  viewer (`TracePanel`, surfacing the trace already persisted on `Answer`/
+  `Job`). Both verified live -- see "Current position".
+- **Day 27** ✅ Docker Compose — `docker compose up --build` starts the whole
+  platform. No standalone `chromadb`/`ollama` services (both deliberate,
+  recorded deviations); a new `AppSettings.ollama_base_url` setting is what
+  makes reaching the host's Ollama from a container possible at all. Verified
+  live end to end -- see "Current position".
+- **Days 29-30** (moved ahead of Day 28, see note below) End-to-end hardening.
+  Structured request-level logging if it has not already landed. Full
+  user-journey smoke test by hand through the frontend, not just API calls.
+  Confirm CI green. Release to `main` via the allowlist copy above.
+- **Day 28** ✅ (moved after Days 29-30) README + any ADRs for non-obvious calls
+  made mid-build.
+
+**Reordered 2026-08-09:** README/ADRs now come after hardening and release
+rather than before, so they describe the actually-finished, verified state of
+the project instead of an anticipated one. Day 27 is unaffected — Docker
+Compose was already first and stays there.
 
 **Net schedule effect of the agent layer:** ~2 days added (Days 13-14), absorbed
 by compressing literature review from two days to one — the crew reuses the

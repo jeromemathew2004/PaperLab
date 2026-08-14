@@ -1,16 +1,29 @@
 "use client";
 
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import type { ChatMessage } from "@/hooks/use-chat";
 import type { Citation } from "@/lib/types";
+import { AnswerSources } from "./answer-sources";
 import { CompareDocument } from "./compare-document";
 import { MessageText } from "./message-text";
 import { ReviewDocument } from "./review-document";
 
 function panelTitle(message: ChatMessage | null): string {
-  if (message?.review) return "Literature Review";
-  if (message?.compare) return "Paper Comparison";
+  if (message?.review) return "Literature review";
+  if (message?.compare) return "Paper comparison";
   return "Answer";
+}
+
+function panelSubtitle(message: ChatMessage | null): string | null {
+  if (message?.review) return message.review.topic;
+  if (message?.compare) return `Compared on ${message.compare.focus}`;
+  return message?.question ?? null;
 }
 
 /** A wide right-side panel for reading long-form generated content -- any
@@ -27,24 +40,33 @@ export function ReadingPanel({
   onOpenChange: (open: boolean) => void;
   onSelectCitation: (citation: Citation) => void;
 }) {
+  const subtitle = panelSubtitle(message);
+
   return (
     <Sheet open={message !== null} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle>{panelTitle(message)}</SheetTitle>
+          {subtitle && <SheetDescription className="line-clamp-2">{subtitle}</SheetDescription>}
         </SheetHeader>
         {message && (
-          <div className="overflow-y-auto px-4 pb-6">
+          <div className="min-h-0 overflow-y-auto px-4 pb-8 sm:px-6">
             {message.review ? (
               <ReviewDocument review={message.review} onSelectCitation={onSelectCitation} />
             ) : message.compare ? (
               <CompareDocument comparison={message.compare} onSelectCitation={onSelectCitation} />
             ) : (
-              <MessageText
-                text={message.text}
-                citations={message.citations}
-                onSelectCitation={onSelectCitation}
-              />
+              <>
+                <MessageText
+                  text={message.text}
+                  citations={message.citations}
+                  onSelectCitation={onSelectCitation}
+                />
+                <AnswerSources
+                  citations={message.citations}
+                  onSelectCitation={onSelectCitation}
+                />
+              </>
             )}
           </div>
         )}

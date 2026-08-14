@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { motion } from "motion/react";
+import { ArrowRight } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/app-shell/theme-toggle";
+import { Logo } from "@/components/logo";
 import { SITE } from "@/lib/site";
 
 const NAV_LINKS = [
   { href: "#how-it-works", label: "How it works" },
-  { href: "#capabilities", label: "Capabilities" },
+  { href: "#capabilities", label: "Features" },
 ] as const;
 
 export function LandingNav() {
@@ -19,8 +22,8 @@ export function LandingNav() {
       className="sticky top-0 z-40 border-b border-ink/12 bg-paper dark:border-ink/20"
     >
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-        <Link href="/" className="font-wordmark text-2xl font-semibold text-ink">
-          {SITE.name}
+        <Link href="/">
+          <Logo />
         </Link>
 
         <div className="flex items-center gap-8">
@@ -35,9 +38,13 @@ export function LandingNav() {
               </Link>
             ))}
           </nav>
-          <Button render={<Link href="/app" />} nativeButton={false} size="sm">
-            {SITE.ctaLabel}
-          </Button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <Button render={<Link href="/app" />} nativeButton={false} size="sm">
+              {SITE.ctaLabel}
+              <ArrowRight size={14} weight="bold" />
+            </Button>
+          </div>
         </div>
       </div>
     </motion.header>

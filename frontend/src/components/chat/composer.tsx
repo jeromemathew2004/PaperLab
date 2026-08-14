@@ -2,37 +2,58 @@
 
 import {
   type ChangeEvent,
+  type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Plus, Scales, Stack, X } from "@phosphor-icons/react";
+import { ArrowUp, Plus, Scales, Stack, Stop, X } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUploadJobs } from "@/hooks/use-upload-jobs";
 import { cn } from "@/lib/utils";
 import { CompareDialog } from "./compare-dialog";
+import { PastedContentCard, type PastedContentValue } from "./pasted-content";
 
 const MAX_HEIGHT_PX = 160;
+/** Stable ids: the composer is rendered once per view, and the label and
+ * hint both have to point at the field for a screen reader to announce
+ * either of them. */
+const FIELD_ID = "composer-input";
+const HINT_ID = "composer-hint";
+/** A paste past either threshold is treated as "large" and collapses into a
+ * card instead of flooding the textarea. */
+const LARGE_PASTE_CHAR_THRESHOLD = 800;
+const LARGE_PASTE_LINE_THRESHOLD = 8;
 
 export function Composer({
   onSend,
   onRequestReview,
   onRequestCompare,
   disabled,
+  isGenerating = false,
+  onStop,
   standalone = false,
 }: {
   onSend: (question: string) => void;
   onRequestReview: (topic: string) => void;
   onRequestCompare: (papers: { id: string; title: string | null }[], focus?: string) => void;
   disabled: boolean;
+  /** True while an answer is actively streaming and can be interrupted --
+   * swaps the send button for a stop button. Not offered for a review or
+   * comparison in flight: those are background jobs with no cancel
+   * endpoint, so `onStop` wouldn't do anything for them. */
+  isGenerating?: boolean;
+  onStop?: () => void;
   /** Renders just the input field, unwrapped -- for the centered empty
    * state, where the surrounding layout already handles placement, instead
    * of the padded strip docked to the bottom of an active thread. */
   standalone?: boolean;
 }) {
   const [value, setValue] = useState("");
+  const [pastedContent, setPastedContent] = useState<PastedContentValue | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
   const [compareDialogOpen, setCompareDialogOpen] = useState(false);
@@ -49,14 +70,20 @@ export function Composer({
 
   function submit() {
     const trimmed = value.trim();
-    if (!trimmed || disabled) return;
+    const combined = pastedContent
+      ? trimmed
+        ? `${trimmed}\n\n${pastedContent.text}`
+        : pastedContent.text
+      : trimmed;
+    if (!combined || disabled) return;
     if (reviewMode) {
-      onRequestReview(trimmed);
+      onRequestReview(combined);
       setReviewMode(false);
     } else {
-      onSend(trimmed);
+      onSend(combined);
     }
     setValue("");
+    setPastedContent(null);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -64,6 +91,14 @@ export function Composer({
       event.preventDefault();
       submit();
     }
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const text = event.clipboardData.getData("text/plain");
+    const lineCount = text.split("\n").length;
+    if (text.length < LARGE_PASTE_CHAR_THRESHOLD && lineCount < LARGE_PASTE_LINE_THRESHOLD) return;
+    event.preventDefault();
+    setPastedContent({ text, lineCount, sizeBytes: new Blob([text]).size });
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -121,15 +156,24 @@ export function Composer({
           </button>
         </div>
       )}
+      {pastedContent && (
+        <div className="px-2">
+          <PastedContentCard content={pastedContent} onRemove={() => setPastedContent(null)} />
+        </div>
+      )}
+      <label htmlFor={FIELD_ID} className="sr-only">
+        {reviewMode ? "Literature review topic" : "Question about your papers"}
+      </label>
       <textarea
+        id={FIELD_ID}
         ref={textareaRef}
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        aria-describedby={HINT_ID}
         placeholder={
-          reviewMode
-            ? "What topic should the review cover?"
-            : "Ask a question about your papers…"
+          reviewMode ? "What topic should the review cover?" : "Ask a question about your papers…"
         }
         rows={1}
         className="max-h-40 min-h-6 w-full resize-none bg-transparent px-2 text-[15px] text-ink placeholder:text-mist focus:outline-none"
@@ -143,59 +187,93 @@ export function Composer({
             className="hidden"
             onChange={handleFileChange}
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            aria-label="Upload a paper"
-            className="rounded-full"
-          >
-            <Plus size={18} weight="bold" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setReviewMode((mode) => !mode)}
-            aria-label="Generate a literature review"
-            aria-pressed={reviewMode}
-            className={cn(
-              "rounded-full",
-              reviewMode && "bg-verified/15 text-verified-ink",
-            )}
-          >
-            <Stack size={16} weight="bold" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setCompareDialogOpen(true)}
-            aria-label="Compare papers"
-            className="rounded-full"
-          >
-            <Scales size={16} weight="bold" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  aria-label="Upload a paper"
+                  className="rounded-full"
+                >
+                  <Plus size={18} weight="bold" />
+                </Button>
+              }
+            />
+            <TooltipContent>Upload a paper</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setReviewMode((mode) => !mode)}
+                  aria-label="Generate a literature review"
+                  aria-pressed={reviewMode}
+                  className={cn(
+                    "rounded-full",
+                    reviewMode && "bg-verified/15 text-verified-ink",
+                  )}
+                >
+                  <Stack size={16} weight="bold" />
+                </Button>
+              }
+            />
+            <TooltipContent>Generate a literature review</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setCompareDialogOpen(true)}
+                  aria-label="Compare papers"
+                  className="rounded-full"
+                >
+                  <Scales size={16} weight="bold" />
+                </Button>
+              }
+            />
+            <TooltipContent>Compare papers</TooltipContent>
+          </Tooltip>
         </div>
-        <Button
-          type="button"
-          size="icon-sm"
-          onClick={submit}
-          disabled={disabled || value.trim().length === 0}
-          aria-label={reviewMode ? "Generate review" : "Send question"}
-          className="rounded-full"
-        >
-          <ArrowUp size={16} weight="bold" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                onClick={isGenerating ? onStop : submit}
+                disabled={!isGenerating && (disabled || (value.trim().length === 0 && !pastedContent))}
+                aria-label={isGenerating ? "Stop generating" : reviewMode ? "Generate review" : "Send question"}
+                className="rounded-full"
+              >
+                {isGenerating ? (
+                  <Stop size={14} weight="fill" />
+                ) : (
+                  <ArrowUp size={16} weight="bold" />
+                )}
+              </Button>
+            }
+          />
+          <TooltipContent>
+            {isGenerating ? "Stop generating" : reviewMode ? "Generate review" : "Send question"}
+          </TooltipContent>
+        </Tooltip>
       </div>
     </div>
   );
 
   const disclaimer = (
-    <p className="mt-2 text-center text-xs text-mist">
-      PaperLab can make mistakes. Check the cited passages before relying on an answer.
+    <p id={HINT_ID} className="mt-2 text-center text-xs text-mist">
+      Answers are generated. Check the cited passages before relying on one.
     </p>
   );
 
@@ -214,7 +292,7 @@ export function Composer({
   }
 
   return (
-    <div className="px-6 pb-5">
+    <div className="px-4 pb-4 sm:px-6 sm:pb-5">
       {field}
       {disclaimer}
       {compareDialog}

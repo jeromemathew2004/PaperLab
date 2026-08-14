@@ -21,9 +21,11 @@ inline, for the same reason upload is.
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi.responses import FileResponse
 
 from api.dependencies import ApiSettingsDep, JobServiceDep, UnitOfWorkDep, get_vector_store
 from api.exceptions.handlers import NotFoundError
@@ -152,6 +154,41 @@ def list_chunks(
             limit=size,
             offset=offset,
         )
+
+
+@router.get("/{paper_id}/file", summary="Download the paper's original PDF")
+def get_paper_file(paper_id: uuid.UUID, unit_of_work: UnitOfWorkDep) -> FileResponse:
+    """Return the PDF exactly as it was uploaded, from :attr:`Paper.storage_path`.
+
+    Not gated on ``status``: the file is written before ingestion runs, so it
+    exists (and is worth being able to view) even while a paper is still
+    ``processing`` or ended up ``failed``.
+
+    Raises:
+        NotFoundError: If no paper exists with this id, or its stored file is
+            missing from disk -- unexpected, but reported the same way rather
+            than as a 500, since both mean "there is nothing to serve".
+    """
+    with unit_of_work() as uow:
+        paper = uow.papers.get(paper_id)
+        if paper is None:
+            raise NotFoundError(f"No paper with id {paper_id}.")
+        storage_path = paper.storage_path
+        title = paper.title
+
+    path = Path(storage_path)
+    if not path.is_file():
+        raise NotFoundError(f"Paper {paper_id}'s file is missing from storage.")
+
+    safe_title = "".join(
+        character for character in (title or "paper") if character.isprintable()
+    ).strip()
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=f"{safe_title or 'paper'}.pdf",
+        content_disposition_type="inline",
+    )
 
 
 @router.delete(

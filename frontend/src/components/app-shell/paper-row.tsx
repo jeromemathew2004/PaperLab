@@ -1,56 +1,61 @@
 "use client";
 
-import { Trash } from "@phosphor-icons/react";
-import { toast } from "sonner";
-import { useDeletePaper } from "@/hooks/use-papers";
+import { memo } from "react";
+import { DotsThree } from "@phosphor-icons/react";
+import { byline, metaLine } from "@/lib/format";
 import type { PaperSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const STATUS_DOT: Record<PaperSummary["status"], string> = {
-  processing: "bg-mist/60 animate-pulse",
-  ready: "bg-verified",
-  failed: "bg-flag",
-};
+import { PaperStatusDot, paperStatusLabel } from "./paper-status";
 
 /** One paper the backend already knows about -- ready, still processing
  * (re-embedding after a reindex), or failed. A fresh upload isn't this; see
- * `UploadRow`, which tracks the job until a paper row exists at all. */
-export function PaperRow({ paper }: { paper: PaperSummary }) {
-  const deletePaper = useDeletePaper();
-
-  function handleDelete() {
-    deletePaper.mutate(paper.id, {
-      onError: (error) => {
-        toast.error(error instanceof Error ? error.message : "Could not delete the paper.");
-      },
-    });
-  }
-
-  const byline =
-    paper.authors.length > 1
-      ? `${paper.authors[0]} et al.`
-      : (paper.authors[0] ?? null);
-  const subtitle = [byline, paper.year].filter(Boolean).join(" · ");
+ * `UploadRow`, which tracks the job until a paper row exists at all.
+ *
+ * The whole row opens the paper's detail panel; delete lives inside that
+ * panel behind a confirmation rather than as a one-click icon in a list.
+ * Losing a paper's vectors to a mis-click on a 14px target -- and with it
+ * every answer that could cite it -- is not a recoverable mistake without
+ * re-uploading and re-indexing the file. */
+function PaperRowImpl({
+  paper,
+  selected,
+  busy = false,
+  onOpen,
+}: {
+  paper: PaperSummary;
+  selected: boolean;
+  /** A reindex is queued or running for this paper. The row shows it before
+   * the paper's own status catches up -- `core.reindex` flips the row to
+   * `processing` only after re-parsing, which is most of the wait. */
+  busy?: boolean;
+  onOpen: (paper: PaperSummary) => void;
+}) {
+  const subtitle = busy ? "Reindexing…" : metaLine(byline(paper.authors), paper.year);
 
   return (
-    <div className="group flex items-center gap-2 rounded-md px-2 py-2 hover:bg-muted">
-      <span
+    <button
+      type="button"
+      onClick={() => onOpen(paper)}
+      className={cn(
+        "group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-verified focus-visible:outline-none",
+        selected && "bg-verified/10",
+      )}
+    >
+      <PaperStatusDot status={busy ? "processing" : paper.status} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm text-ink">{paper.title ?? "Untitled paper"}</span>
+        <span className="block truncate text-xs text-mist">
+          {subtitle || paperStatusLabel(paper.status)}
+        </span>
+      </span>
+      <DotsThree
+        size={16}
+        weight="bold"
         aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[paper.status])}
+        className="shrink-0 text-mist opacity-0 transition-opacity group-hover:opacity-100"
       />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-ink">{paper.title ?? "Untitled paper"}</p>
-        {subtitle && <p className="truncate text-xs text-mist">{subtitle}</p>}
-      </div>
-      <button
-        type="button"
-        onClick={handleDelete}
-        disabled={deletePaper.isPending}
-        aria-label={`Delete ${paper.title ?? "this paper"}`}
-        className="shrink-0 rounded p-1 text-mist opacity-50 transition-opacity hover:text-flag focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-verified focus-visible:ring-offset-1 group-hover:opacity-100 disabled:opacity-30"
-      >
-        <Trash size={14} weight="regular" />
-      </button>
-    </div>
+    </button>
   );
 }
+
+export const PaperRow = memo(PaperRowImpl);

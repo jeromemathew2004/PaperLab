@@ -199,6 +199,51 @@ class TestChunks:
         assert response.status_code == 404
 
 
+class TestFile:
+    def test_serves_the_stored_pdf(self, harness: Harness) -> None:
+        harness.settings.upload_dir.mkdir(parents=True, exist_ok=True)
+        stored = harness.settings.upload_dir / f"{CHECKSUM}.pdf"
+        stored.write_bytes(PDF_BYTES)
+        paper = make_paper(storage_path=str(stored))
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.get(f"/v1/papers/{paper.id}/file")
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content == PDF_BYTES
+
+    def test_names_the_download_after_the_title(self, harness: Harness) -> None:
+        harness.settings.upload_dir.mkdir(parents=True, exist_ok=True)
+        stored = harness.settings.upload_dir / f"{CHECKSUM}.pdf"
+        stored.write_bytes(PDF_BYTES)
+        paper = make_paper(storage_path=str(stored), title="Attention Is All You Need")
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.get(f"/v1/papers/{paper.id}/file")
+
+        disposition = response.headers["content-disposition"]
+        assert disposition.startswith("inline")
+        assert "Attention%20Is%20All%20You%20Need.pdf" in disposition
+
+    def test_an_unknown_id_is_a_404(self, harness: Harness) -> None:
+        response = harness.client.get(f"/v1/papers/{uuid.uuid4()}/file")
+
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+
+    def test_a_file_missing_from_disk_is_a_404_not_a_500(self, harness: Harness) -> None:
+        """The default fixture's storage_path points at nothing on disk --
+        exactly the state a paper whose upload directory was wiped would be
+        in."""
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.get(f"/v1/papers/{paper.id}/file")
+
+        assert response.status_code == 404
+
+
 class TestReindex:
     def test_is_accepted_and_queued(self, harness: Harness) -> None:
         paper = make_paper()

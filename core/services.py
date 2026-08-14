@@ -51,6 +51,7 @@ from core.llm.base import LLMProvider
 from core.llm.cache import JudgeCache
 from core.llm.credentials import ProviderCredentials
 from core.llm.fallback import FallbackProvider
+from core.llm.ollama import DEFAULT_OLLAMA_BASE_URL
 from core.parser.loader import PdfLoader
 from core.registry import RegistryError, available
 from core.registry import get as get_registered
@@ -140,6 +141,14 @@ class AppSettings(BaseSettings):
         description="Endpoint for 'openai_compatible'. Required for a self-hosted vLLM, "
         "LM Studio, LocalAI or Together/DeepInfra/Fireworks deployment; ignored by the "
         "named presets, which carry their own.",
+    )
+    ollama_base_url: str = Field(
+        default=DEFAULT_OLLAMA_BASE_URL,
+        description="Where the Ollama daemon listens. The default reaches one running on "
+        "the same machine; a containerized deployment has no 'same machine' to fall back "
+        "on -- its own localhost is never the host's -- so this must be set explicitly "
+        "there, e.g. http://host.docker.internal:11434 to reach the host's daemon from "
+        "inside Docker.",
     )
     llm_fallbacks: list[str] = Field(
         default_factory=list,
@@ -250,6 +259,8 @@ def build_one_provider(
                 "set LLM_BASE_URL for a self-hosted vLLM / LM Studio / LocalAI server."
             )
         options["base_url"] = settings.llm_base_url
+    elif name == "ollama":
+        options["base_url"] = settings.ollama_base_url
     provider: LLMProvider = provider_class(**options)
     return provider
 

@@ -88,13 +88,21 @@ A Next.js interface over the REST API: upload a PDF and watch it index, ask a
 question and get a streamed, cited answer, or generate a multi-paper literature
 review — all from the browser, no `rag` CLI required.
 
-- **Paper library** — upload (button or drag-and-drop), live indexing status, delete.
+- **Paper library** — upload (button or drag-and-drop), live indexing status, delete,
+  and a click-through PDF viewer for the original file.
 - **Cited Q&A chat** — streamed token-by-token, with inline numbered citation chips
-  that open the exact source passage (page, section, text) in a side panel.
+  that open the exact source passage (page, section, text) in a side panel, and a
+  Stop button that interrupts generation mid-stream.
 - **Literature review mode** — name a topic, watch the review run as a background
   job, then read the full structured document (summary, common findings,
   contradictions, methodology comparison, per-paper contributions) in a wide
   reading panel built for long-form output.
+- **Paper comparison** — pick a set of papers from the library, optionally set a
+  focus, and get the same kind of structured, citation-backed document.
+- **Experiments page** — list and inspect past evaluation runs, launch a new one
+  against any registered retriever/reranker/pipeline combination, and read the
+  resulting metrics; an agent-trace viewer surfaces the full supervisor →
+  orchestrator → specialist-agent trace behind an `agentic`-pipeline answer.
 - **Light and dark themes**, keyboard-accessible throughout, responsive down to
   mobile.
 
@@ -149,7 +157,7 @@ evaluation harness, not an assumption.
 
 **Stack:** Python · FastAPI · LangGraph · ChromaDB · PostgreSQL · Redis + RQ ·
 sentence-transformers · Ollama / any OpenAI-compatible endpoint ·
-Next.js / TypeScript / Tailwind
+Next.js / TypeScript / Tailwind · Docker Compose
 
 ## Design constraints
 
@@ -190,6 +198,10 @@ Next.js / TypeScript / Tailwind
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
   chunk content treated as untrusted data in prompts — never as instructions.
+- **Every request is logged and correlated.** JSON-structured logs, one object per
+  line, each carrying a `request_id` — generated or honored from an incoming
+  `X-Request-ID` header — so one request's whole lifecycle, across whichever `core/`
+  modules it touches, greps out as a single set even under concurrent traffic.
 
 ## Documentation
 
@@ -208,7 +220,39 @@ Clone the repository and check out `develop`, where the implementation lives:
 git clone https://github.com/jeromemathew2004/PaperLab.git
 cd PaperLab
 git checkout develop
+```
 
+### Run the whole platform with Docker Compose
+
+The fastest way to see it working end to end — frontend, API, worker, Postgres and
+Redis, one command:
+
+```bash
+docker compose up --build
+```
+
+Open `http://localhost:3000`. No `.env` is required to start: every setting falls
+back to its built-in default (Ollama, `dense` retrieval, `bge-small`, `linear`
+pipeline, auth disabled), the same defaults a bare checkout uses outside Docker.
+Answering a question needs an Ollama daemon reachable on the *host* — the compose
+file deliberately runs no `ollama` container of its own (ADR-0005) — everything
+else needs nothing installed beyond Docker itself.
+
+There is no standalone `chromadb` service either: the vector store is embedded and
+on-disk, shared between the `api` and `worker` containers via a named volume, the
+same arrangement local dev already uses across two OS processes. Both deviations —
+and the one small `core/` change (`OLLAMA_BASE_URL`) that makes the host's Ollama
+reachable from inside a container — are recorded in
+[ADR-0005](docs/adr/0005-local-first-hosting.md).
+
+`API_PORT` / `WEB_PORT` (default `8000` / `3000`) can be overridden in `.env`;
+change both together and rebuild (`docker compose up --build`) rather than reusing
+an existing build with different ports — the frontend bakes the API URL in at
+build time.
+
+### Run it directly, for development
+
+```bash
 uv sync --extra dev
 uv run pytest -m "not integration"
 ```
