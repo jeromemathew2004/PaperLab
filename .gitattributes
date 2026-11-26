@@ -1,0 +1,11 @@
+# Normalize to LF in the repository. Development happens on Windows but CI,
+# Docker images, and the deployment target are Linux — CRLF in shell scripts or
+# Dockerfiles breaks them there.
+* text=auto eol=lf
+
+# Binary / generated: never touch.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+uv.lock -diff linguist-generated

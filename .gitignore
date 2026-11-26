@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments / package managers
+.venv/
+venv/
+uv.lock.bak
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data (persistent Chroma store, caches, exports, Postgres volumes).
+# All generated state lives under data/ so "delete the generated state" is one
+# safe action -- see core/services.py AppSettings.
+data/
+storage/
+
+# Source PDFs: inputs, often licence-restricted, and never in repository history.
+# The directory itself is tracked via .gitkeep so a fresh checkout has somewhere
+# to put papers.
+datasets/papers/*
+!datasets/papers/.gitkeep
+
+# Node / frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

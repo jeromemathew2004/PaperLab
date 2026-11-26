@@ -12,6 +12,15 @@ sit ingestion, retrieval, reranking, evaluation, literature synthesis, paper
 comparison, experiment tracking, and an agentic research layer — each a subsystem with
 its own interface, and each swappable and independently measurable.
 
+> **Status:** the engine, the REST API and the research layer are complete end to
+> end — a PDF uploads, a worker indexes it, and a question returns a cited answer
+> through either the deterministic or the agentic pipeline; multi-paper literature
+> reviews run as background jobs. Evaluation, comparison, experimentation and the
+> frontend are in progress; the [subsystem table](#subsystems) says which is which.
+> Active development happens on the [`develop`](../../tree/develop) branch;
+> `main` tracks stable releases. See [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md)
+> on `develop` for detail.
+
 ---
 
 ## The idea
@@ -50,22 +59,22 @@ models, how many vector DBs) is deliberately minimal.
 ## Subsystems
 
 Each is a separate module with its own interface, testable and measurable on its own.
+The check mark is the honest one — see the [roadmap](#roadmap) for what is not yet built.
 
-| Subsystem | Does |
-|---|---|
-| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence |
-| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface |
-| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist |
-| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint |
-| **Generation** | Cited answers via a configurable pipeline strategy |
-| **`rag` CLI** | One entry point over every subsystem — `ingest`, `ask`, `worker`, `benchmark` |
-| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval |
-| **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming |
-| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison |
-| **Paper comparison** | Structured side-by-side analysis, citation-backed |
-| **Evaluation** | Recall@K, Precision@K, MRR, nDCG, Faithfulness and Answer Relevancy against a versioned benchmark corpus |
-| **Experimentation** | Config-defined runs with stored metrics, comparable across runs |
-| **Web frontend** | Upload, browse, and ask your papers from the browser — see [below](#web-frontend) |
+| Subsystem | Does | Built |
+|---|---|:--:|
+| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence | ✅ |
+| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface | ✅ |
+| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist | ✅ |
+| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint | ✅ |
+| **Generation** | Cited answers via a configurable pipeline strategy | ✅ |
+| **`rag` CLI** | One entry point over every subsystem; `ingest`, `ask`, `worker` today | ✅ |
+| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ✅ |
+| **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming | ✅ |
+| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ✅ |
+| **Paper comparison** | Structured side-by-side analysis, citation-backed | ✅ |
+| **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
+| **Experimentation** | Config-defined runs with stored metrics, comparable across runs | ⬜ |
 
 ## What it does
 
@@ -81,28 +90,6 @@ Each is a separate module with its own interface, testable and measurable on its
   mean ± std over repeated runs.
 - **Experiment tracking**: every run stores its pipeline configuration and its metrics,
   so configurations are comparable across runs.
-
-## Web frontend
-
-A Next.js interface over the REST API: upload a PDF and watch it index, ask a
-question and get a streamed, cited answer, or generate a multi-paper literature
-review — all from the browser, no `rag` CLI required.
-
-- **Paper library** — upload (button or drag-and-drop), live indexing status, delete.
-- **Cited Q&A chat** — streamed token-by-token, with inline numbered citation chips
-  that open the exact source passage (page, section, text) in a side panel.
-- **Literature review mode** — name a topic, watch the review run as a background
-  job, then read the full structured document (summary, common findings,
-  contradictions, methodology comparison, per-paper contributions) in a wide
-  reading panel built for long-form output.
-- **Light and dark themes**, keyboard-accessible throughout, responsive down to
-  mobile.
-
-```bash
-cd frontend
-npm install
-npm run dev          # http://localhost:3000, talking to the API at :8000
-```
 
 ## Architecture
 
@@ -160,52 +147,49 @@ Next.js / TypeScript / Tailwind
   application code change. Ollama is the default (`llama3.2:3b`), so a fresh
   checkout runs fully locally with no API key and no metered cost; embeddings and
   reranking are local sentence-transformers models either way.
-  → [ADR-0009](../../blob/develop/docs/adr/0009-provider-agnostic-inference.md)
+  → [ADR-0009](docs/adr/0009-provider-agnostic-inference.md)
 - **Commercial-use-safe licensing.** The reranker was swapped from Jina's
   (CC-BY-NC-4.0, non-commercial only) to `BAAI/bge-reranker-v2-m3` (Apache-2.0).
-  → [ADR-0004](../../blob/develop/docs/adr/0004-reranker-license-swap.md)
+  → [ADR-0004](docs/adr/0004-reranker-license-swap.md)
 - **Reduce implementation breadth, not product capabilities.** Every major feature
   ships in v1; each swappable component ships one or two implementations behind a
-  clean interface. → [ADR-0006](../../blob/develop/docs/adr/0006-reduced-implementation-breadth.md)
+  clean interface. → [ADR-0006](docs/adr/0006-reduced-implementation-breadth.md)
 - **Library-first over custom code.** Established libraries (LangChain, LangGraph,
   Chroma, Pydantic, `pypdf`) are preferred wherever they fit; custom implementations
   need a concrete, documented reason. Shorter, familiar code beats bespoke code doing
-  the same job. → [ADR-0008](../../blob/develop/docs/adr/0008-library-first-implementation.md)
+  the same job. → [ADR-0008](docs/adr/0008-library-first-implementation.md)
 - **Multi-agent, but measured.** The query layer is a supervisor → research
   orchestrator → specialist-agent system on LangGraph. The deterministic `linear`
   pipeline is kept as a co-equal selectable strategy specifically so the evaluation
   harness can prove whether the agents help.
-  → [ADR-0010](../../blob/develop/docs/adr/0010-multi-agent-architecture.md)
+  → [ADR-0010](docs/adr/0010-multi-agent-architecture.md)
 - **Local-first, escalating only where measured.** A pipeline can run on two
   providers: a small local model grades retrieved passages and rewrites queries —
   most of the calls an agentic question makes, and measurably as good as a cloud
   model at it — while routing, planning, synthesis and critique escalate. Three
   cloud calls per question instead of seven.
-  → [ADR-0011](../../blob/develop/docs/adr/0011-local-first-tiered-inference.md)
+  → [ADR-0011](docs/adr/0011-local-first-tiered-inference.md)
 - **Extraction is measured, not assumed.** Bibliographic extraction has a
   versioned ground-truth dataset built from real papers, a per-field scorer, and
   a regression gate in the normal test run — because the defects that reached
   user-facing output were invisible to a suite built from invented fixtures.
-  → [ADR-0012](../../blob/develop/docs/adr/0012-metadata-extraction-is-evaluated.md)
+  → [ADR-0012](docs/adr/0012-metadata-extraction-is-evaluated.md)
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
   chunk content treated as untrusted data in prompts — never as instructions.
 
 ## Documentation
 
-The planning and design documents live on `develop` — they record how the project was
-built rather than what was built, so they are deliberately kept off this branch.
-
 | Document | Question it answers |
 |---|---|
-| [`PRD.md`](../../blob/develop/PRD.md) | What the product is, and what ships in v1 (§5a scope lock) |
-| [`system_design_document.md`](../../blob/develop/system_design_document.md) | Architecture, database schema, API contract |
-| [`implementation_plan.md`](../../blob/develop/implementation_plan.md) | Phased build order and completion criteria |
-| [`docs/adr/`](../../tree/develop/docs/adr) | Why the non-obvious engineering calls were made |
+| [`PRD.md`](PRD.md) | What the product is, and what ships in v1 (§5a scope lock) |
+| [`system_design_document.md`](system_design_document.md) | Architecture, database schema, API contract |
+| [`implementation_plan.md`](implementation_plan.md) | Phased build order and completion criteria |
+| [`docs/adr/`](docs/adr/) | Why the non-obvious engineering calls were made |
 
 ## Getting started
 
-Clone the repository and check out `develop`, where the implementation lives:
+Implementation lives on `develop` until the first release:
 
 ```bash
 git clone https://github.com/jeromemathew2004/PaperLab.git
@@ -226,7 +210,7 @@ pytest -m "not integration"
 
 `requirements.txt` (runtime) and `requirements-dev.txt` (runtime + dev) are pinned
 exports of `uv.lock`, regenerated with `uv export` rather than edited by hand — see
-[ADR-0001](../../blob/develop/docs/adr/0001-use-uv.md).
+[ADR-0001](docs/adr/0001-use-uv.md).
 
 Tests that download model weights or call a live service are marked `integration` and
 excluded from the default run.
@@ -234,7 +218,7 @@ excluded from the default run.
 ## Using it
 
 `rag` is the developer interface to every subsystem. Commands delegate to the same
-services the REST API calls, so there is one implementation of the platform's
+services the REST API will call, so there is one implementation of the platform's
 behaviour rather than one per surface.
 
 ```bash
@@ -254,7 +238,7 @@ variables, variables beat the file, the file beats the defaults in code:
 cp .env.example .env      # then set a real DATABASE_URL
 ```
 
-**[`.env.example`](../../blob/develop/.env.example) is the full reference**: every variable the
+**[`.env.example`](.env.example) is the full reference**: every variable the
 platform reads, each commented with its default and the reason it is that
 default. The ones you are most likely to change:
 
@@ -276,11 +260,32 @@ Both directories are created on first run. Ingestion needs PostgreSQL and Ollama
 
 `rag benchmark` scores the platform against its datasets: `metadata` reports
 extraction accuracy per field over 10 real papers (offline — no database, model
-or network); `generate` builds retrieval ground truth over the indexed corpus;
-`inspect` names the queries a human should validate; `evaluate` scores a
-pipeline configuration against the labelled benchmark (Recall@K, Precision@K,
-MRR, nDCG, Faithfulness, Answer Relevancy); `export-corpus` snapshots a
-benchmark for CI's regression gate.
+or network),
+`generate` builds retrieval ground truth over the indexed corpus, and `inspect`
+names the queries a human should validate. Planned commands — `papers`, `stats`,
+`evaluate`, `compare`, `review` — each land as one module plus one registry
+entry, without touching existing commands.
+
+## Roadmap
+
+Subsystem status is in the [table above](#subsystems); this is how the platform gets
+surfaced to a user.
+
+- [x] Architecture, design docs, and ADRs
+- [x] **Engine complete end to end** — a PDF ingests, a question returns a cited answer
+- [x] `rag` CLI — `ingest`, `ask` and `worker` ship; the rest follow them
+- [x] **REST API and async job queue** — upload, poll, query with SSE streaming
+- [x] **Agentic research layer** — supervisor, orchestrator, self-correcting retrieval
+- [x] **Literature synthesis** — multi-paper reviews as a background job
+- [x] **Provider-agnostic inference** — Ollama, Gemini, OpenRouter, Groq, or any
+      OpenAI-compatible endpoint, with a fallback chain across free tiers
+- [x] **Local-first tiered inference** — the small local model does the
+      high-volume grading, the cloud does the four calls it is worse at
+- [x] **Paper comparison** — caller-named papers compared side by side as a job
+- [ ] Benchmark corpus, evaluation harness, and experiment tracking
+- [ ] Web frontend
+- [ ] One-command Docker Compose deployment
+- [ ] *Post-MVP:* cloud deployment, semantic chunking, Anthropic provider
 
 ## License
 

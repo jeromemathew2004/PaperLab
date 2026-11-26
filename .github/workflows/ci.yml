@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep model downloads out of the default runner home so the cache key below
+  # is the only thing that controls them.
+  HF_HOME: ${{ github.workspace }}/.cache/huggingface
+
+jobs:
+  quality:
+    name: Lint, type-check, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy
+
+      - name: Unit tests
+        # Integration tests download real models / call Ollama; they run locally
+        # and in the nightly job, not on every PR.
+        run: uv run pytest -m "not integration"
+
+  persistence:
+    name: Persistence tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # PostgreSQL is the only supported database and the schema uses
+    # Postgres-native types (JSONB, native enums, TIMESTAMPTZ), so the
+    # persistence layer is verified against a real server rather than a
+    # portable stand-in. These tests are `integration`-marked and therefore
+    # excluded from the default run above; `-m postgres` selects exactly the
+    # ones that need a database, leaving the model-downloading ones out.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: research_rag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/research_rag_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Migrations apply to an empty database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: uv run alembic upgrade head
+
+      - name: Migrations are reversible
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: uv run alembic downgrade base
+
+      - name: Persistence and end-to-end ingestion tests
+        run: uv run pytest -m postgres
+
+  evaluation-gate:
+    name: Evaluation regression gate
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Retrieval only for now, not Faithfulness: Faithfulness needs a live LLM
+    # call, which in CI means a provider secret and real quota, and this
+    # project hit rate-limit walls on every provider tried while relabelling.
+    # See core/evaluation/regression_gate.py's module docstring.
+    #
+    # Runs offline against a checked-in corpus fixture rather than a live
+    # Postgres/Chroma -- datasets/papers/* is git-ignored (no PDFs in the
+    # repo) and CI's Postgres would start empty anyway. Downloads bge-small
+    # weights (~130MB), so this is its own job rather than folded into
+    # `quality`.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Evaluation regression gate
+        run: >-
+          uv run python -m core.evaluation.regression_gate
+          --baseline benchmarks/baseline.json --max-ndcg-drop 0.02
