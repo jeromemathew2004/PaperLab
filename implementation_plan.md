@@ -763,22 +763,30 @@ Support retrieval from
 
 MVP hosting is local-only (Docker Compose on the developer's own machine — no metered cost, see `PRD.md` §5a). Once a hosted deployment is actually wanted:
 
-- Frontend on Vercel
-- Backend on a rented VPS or cloud VM
+- Frontend on Vercel (or Netlify) — static/serverless hosting is a fit for the Next.js frontend only
+- Backend on a rented VPS or cloud VM (Railway, Render, Fly.io, DigitalOcean, ...) — **not** Vercel/Netlify serverless functions, which can't host the long-running FastAPI process, the RQ worker (a persistent background process, not a request/response function), Postgres, Redis, or Chroma
 - Optional vLLM/TGI serving backend as a production-throughput upgrade over Ollama for real concurrent traffic
 - Optional Docker Compose → Kubernetes migration
-- Reintroduce cloud LLM providers (Claude/OpenAI/Gemini) as *opt-in* `LLMProvider` implementations — this is the point where metered API cost is deliberately accepted, paired with the rate-limiting middleware already built in v1 (`system_design_document.md` §13)
+- Reintroduce cloud LLM providers as *opt-in* `LLMProvider` config — no code change needed, since Groq (among others) is already a registered provider (`core/llm/`, ADR-0009); this is the point where metered API cost is deliberately accepted, paired with the rate-limiting middleware already built in v1 (`system_design_document.md` §13)
+
+This phase alone (single-tenant: one deployment, one shared `API_KEY`, no per-user accounts) needs no core application changes — see the next section for what actually does.
 
 ---
 
 ## Enterprise Features
 
-- Multi-user support
+- **Multi-user support** — the genuinely large item, not yet designed. Distinct from Cloud Deployment above: a hosted-but-single-tenant instance (just the owner, reachable over the internet) needs none of this. Letting other people sign up and bring their own papers does. Concretely:
+  - Real accounts (login/OAuth) replacing today's single shared `X-API-Key` (`api/middleware/auth.py`) — that middleware is deliberately the smallest thing that's *actually secure* for one tenant, not a foundation to extend into per-user identity
+  - A `User` table, and `user_id` scoping on `Paper`/`Chunk`/`Job`/`Experiment`/`Evaluation` — today every row is global, visible to whoever holds the one API key
+  - A persisted `Conversation`/`Message` entity — chat currently has no server-side history at all; `hooks/use-chat.ts` keeps the thread in React state only, lost on refresh, by design for a single local user
+  - Per-user quota on the rate limiter (`api/middleware/rate_limit.py`) — it already keys by caller identity (API key or IP) and calls out its own fixed-window/in-process limits as things to fix "when there is more than one process to coordinate," which is exactly the regime multi-user hosting introduces
+  - Per-user isolation in the vector store — Chroma collections are namespaced `{embedding_model}::{version}` today (`core/retrieval/vector_store/`), with no per-user dimension
+  - User profiles, billing/usage visibility if LLM cost is passed through
 - Kubernetes (see Cloud Deployment above)
 - Monitoring
 - Role-based access
 
-Note: authentication, rate limiting, and CI/CD are no longer "future" — they are MVP requirements delivered in Phases 1, 2, and 4 (see `PRD.md` §9 Security/Maintainability and `system_design_document.md` §13/§15). Only multi-user RBAC and the Cloud Deployment phase above remain genuinely deferred.
+Note: authentication, rate limiting, and CI/CD are no longer "future" — they are MVP requirements delivered in Phases 1, 2, and 4 (see `PRD.md` §9 Security/Maintainability and `system_design_document.md` §13/§15). What they deliver is single-tenant, though; multi-user RBAC and the Cloud Deployment phase above remain genuinely deferred, and deliberately so — see `docs/adr/0005-local-first-hosting.md`.
 
 ---
 

@@ -41,6 +41,34 @@ class TestRunningAnExperiment:
         assert args[1] == "benchmarks/retrieval/v2.json"
         assert args[2] == 5
 
+    def test_forwards_repeats(self, harness: Harness) -> None:
+        harness.client.post("/v1/experiments/run", json={"retriever": "dense", "repeats": 5})
+
+        _, _, args = harness.jobs.enqueued[0]
+        assert args[3] == 5
+
+    def test_repeats_defaults_to_three(self, harness: Harness) -> None:
+        harness.client.post("/v1/experiments/run", json={"retriever": "dense"})
+
+        _, _, args = harness.jobs.enqueued[0]
+        assert args[3] == 3
+
+    def test_an_unset_pipeline_is_not_recorded_in_the_config(self, harness: Harness) -> None:
+        """Preserves the retrieval-only config shape exactly, so a pre-existing
+        experiment's recorded config is unaffected by this field existing."""
+        harness.client.post("/v1/experiments/run", json={"retriever": "hybrid"})
+
+        _, _, args = harness.jobs.enqueued[0]
+        assert args[0] == {"retriever": "hybrid", "reranker": None}
+
+    def test_a_set_pipeline_is_recorded_in_the_config(self, harness: Harness) -> None:
+        harness.client.post(
+            "/v1/experiments/run", json={"retriever": "hybrid", "pipeline": "agentic"}
+        )
+
+        _, _, args = harness.jobs.enqueued[0]
+        assert args[0] == {"retriever": "hybrid", "reranker": None, "pipeline": "agentic"}
+
     def test_an_unknown_field_is_refused(self, harness: Harness) -> None:
         response = harness.client.post(
             "/v1/experiments/run", json={"retriever": "hybrid", "retreiver": "typo"}
@@ -101,6 +129,25 @@ class TestGettingAnEvaluation:
 
         assert body["experiment_id"] == str(experiment.id)
         assert body["metrics"] == {"recall_at_10": 0.8, "mrr": 0.9}
+
+    def test_returns_observations_alongside_scalar_metrics(self, harness: Harness) -> None:
+        """A generation experiment's metrics mix floats (means) with lists
+        (per-repeat observations) -- both must round-trip through the API."""
+        experiment = harness.uow.experiments.create(
+            pipeline_config={"pipeline": "linear"}, dataset_ref="a.json"
+        )
+        harness.uow.experiments.record_evaluation(
+            experiment.id,
+            metrics={
+                "faithfulness_mean": 0.9,
+                "faithfulness_observations": [0.8, 1.0, 0.9],
+            },
+        )
+
+        body = harness.client.get(f"/v1/experiments/{experiment.id}/evaluation").json()
+
+        assert body["metrics"]["faithfulness_mean"] == 0.9
+        assert body["metrics"]["faithfulness_observations"] == [0.8, 1.0, 0.9]
 
     def test_an_unknown_experiment_is_a_404(self, harness: Harness) -> None:
         response = harness.client.get(f"/v1/experiments/{uuid.uuid4()}/evaluation")

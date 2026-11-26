@@ -57,6 +57,14 @@ class ApiSettings(BaseSettings):
         "tight for browsing or too loose for generation.",
     )
 
+    log_level: str = Field(
+        default="INFO",
+        description="Root logger level for the structured (JSON) request logs "
+        "configured at startup (api/logging_config.py). DEBUG is noisy in normal "
+        "operation but is what surfaces per-retriever timing already logged at "
+        "that level in core/.",
+    )
+
     page_size: int = Field(default=20, description="Default items per page on list endpoints.")
     max_page_size: int = Field(
         default=100,

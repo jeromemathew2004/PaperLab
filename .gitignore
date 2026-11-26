@@ -45,3 +45,7 @@ frontend/out/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local tool scratch state (Impeccable design skill cache, Playwright MCP)
+.impeccable/
+.playwright-mcp/

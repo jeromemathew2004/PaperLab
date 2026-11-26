@@ -6,11 +6,13 @@ isolated instance with its own settings and overrides. Uvicorn is pointed at
 assembly path to keep in step.
 
 **Middleware order is load-bearing.** Starlette runs middleware in the order it
-is added, outermost first, so this file adds CORS, then rate limiting, then
-authentication. Rate limiting sits *outside* authentication deliberately: an
-unauthenticated flood should be refused by the cheap counter rather than reach
-the key comparison, and the limiter falls back to the client address when there
-is no key to identify by.
+is added, outermost first, so this file adds request logging, then CORS, then
+rate limiting, then authentication. Request logging goes first so a request
+CORS, the limiter, or auth rejects is still a request, and still worth a
+correlation id and a logged outcome. Rate limiting sits *outside*
+authentication deliberately: an unauthenticated flood should be refused by the
+cheap counter rather than reach the key comparison, and the limiter falls back
+to the client address when there is no key to identify by.
 """
 
 from __future__ import annotations
@@ -25,8 +27,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.config import ApiSettings
 from api.dependencies import get_api_settings
 from api.exceptions.handlers import register_exception_handlers
+from api.logging_config import configure_logging
 from api.middleware.auth import API_KEY_HEADER, ApiKeyMiddleware
 from api.middleware.rate_limit import RateLimitMiddleware
+from api.middleware.request_logging import RequestLoggingMiddleware
 from api.routers import compare, evaluate, experiments, health, jobs, papers, query, review
 
 __all__ = ["API_PREFIX", "app", "create_app"]
@@ -35,6 +39,13 @@ API_PREFIX = "/v1"
 """Every endpoint is versioned (``system_design_document.md`` §7)."""
 
 logger = logging.getLogger(__name__)
+
+configure_logging(get_api_settings().log_level)
+"""Runs once, at import time -- before ``app = create_app()`` below, and
+before anything else in the process can log. Not inside ``create_app`` itself:
+that function also builds test apps (``tests/unit/api/conftest.py``), and
+reconfiguring the root logger on every one of those would be a real, if
+harmless, side effect worth avoiding."""
 
 
 @asynccontextmanager
@@ -85,6 +96,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     )
     application.state.settings = resolved
 
+    application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.cors_origins,

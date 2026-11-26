@@ -12,15 +12,6 @@ sit ingestion, retrieval, reranking, evaluation, literature synthesis, paper
 comparison, experiment tracking, and an agentic research layer — each a subsystem with
 its own interface, and each swappable and independently measurable.
 
-> **Status:** the engine, the REST API and the research layer are complete end to
-> end — a PDF uploads, a worker indexes it, and a question returns a cited answer
-> through either the deterministic or the agentic pipeline; multi-paper literature
-> reviews run as background jobs. Evaluation, comparison, experimentation and the
-> frontend are in progress; the [subsystem table](#subsystems) says which is which.
-> Active development happens on the [`develop`](../../tree/develop) branch;
-> `main` tracks stable releases. See [`docs/build-plan.md`](../../blob/develop/docs/build-plan.md)
-> on `develop` for detail.
-
 ---
 
 ## The idea
@@ -59,22 +50,22 @@ models, how many vector DBs) is deliberately minimal.
 ## Subsystems
 
 Each is a separate module with its own interface, testable and measurable on its own.
-The check mark is the honest one — see the [roadmap](#roadmap) for what is not yet built.
 
-| Subsystem | Does | Built |
-|---|---|:--:|
-| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence | ✅ |
-| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface | ✅ |
-| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist | ✅ |
-| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint | ✅ |
-| **Generation** | Cited answers via a configurable pipeline strategy | ✅ |
-| **`rag` CLI** | One entry point over every subsystem; `ingest`, `ask`, `worker` today | ✅ |
-| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval | ✅ |
-| **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming | ✅ |
-| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison | ✅ |
-| **Paper comparison** | Structured side-by-side analysis, citation-backed | ✅ |
-| **Evaluation** | Retrieval and generation metrics against a versioned benchmark corpus | ⬜ |
-| **Experimentation** | Config-defined runs with stored metrics, comparable across runs | ⬜ |
+| Subsystem | Does |
+|---|---|
+| **Ingestion** | PDF validation, parsing, section detection, chunking, embedding, dual-store persistence |
+| **Retrieval** | Dense, BM25, and hybrid (RRF) strategies behind one interface |
+| **Reranking** | Cross-encoder second-stage ranking over the retriever's shortlist |
+| **Inference** | Provider-agnostic LLM access — local or any OpenAI-compatible endpoint |
+| **Generation** | Cited answers via a configurable pipeline strategy |
+| **`rag` CLI** | One entry point over every subsystem — `ingest`, `ask`, `worker`, `benchmark` |
+| **Agentic research** | Supervisor → orchestrator → specialist agents, with self-correcting retrieval |
+| **REST API** | Versioned endpoints, API-key auth, rate limiting, async jobs, SSE streaming |
+| **Literature synthesis** | Multi-paper reviews: common findings, contradictions, methodology comparison |
+| **Paper comparison** | Structured side-by-side analysis, citation-backed |
+| **Evaluation** | Recall@K, Precision@K, MRR, nDCG, Faithfulness and Answer Relevancy against a versioned benchmark corpus |
+| **Experimentation** | Config-defined runs with stored metrics, comparable across runs |
+| **Web frontend** | Upload, browse, and ask your papers from the browser — see [below](#web-frontend) |
 
 ## What it does
 
@@ -90,6 +81,36 @@ The check mark is the honest one — see the [roadmap](#roadmap) for what is not
   mean ± std over repeated runs.
 - **Experiment tracking**: every run stores its pipeline configuration and its metrics,
   so configurations are comparable across runs.
+
+## Web frontend
+
+A Next.js interface over the REST API: upload a PDF and watch it index, ask a
+question and get a streamed, cited answer, or generate a multi-paper literature
+review — all from the browser, no `rag` CLI required.
+
+- **Paper library** — upload (button or drag-and-drop), live indexing status, delete,
+  and a click-through PDF viewer for the original file.
+- **Cited Q&A chat** — streamed token-by-token, with inline numbered citation chips
+  that open the exact source passage (page, section, text) in a side panel, and a
+  Stop button that interrupts generation mid-stream.
+- **Literature review mode** — name a topic, watch the review run as a background
+  job, then read the full structured document (summary, common findings,
+  contradictions, methodology comparison, per-paper contributions) in a wide
+  reading panel built for long-form output.
+- **Paper comparison** — pick a set of papers from the library, optionally set a
+  focus, and get the same kind of structured, citation-backed document.
+- **Experiments page** — list and inspect past evaluation runs, launch a new one
+  against any registered retriever/reranker/pipeline combination, and read the
+  resulting metrics; an agent-trace viewer surfaces the full supervisor →
+  orchestrator → specialist-agent trace behind an `agentic`-pipeline answer.
+- **Light and dark themes**, keyboard-accessible throughout, responsive down to
+  mobile.
+
+```bash
+cd frontend
+npm install
+npm run dev          # http://localhost:3000, talking to the API at :8000
+```
 
 ## Architecture
 
@@ -136,7 +157,7 @@ evaluation harness, not an assumption.
 
 **Stack:** Python · FastAPI · LangGraph · ChromaDB · PostgreSQL · Redis + RQ ·
 sentence-transformers · Ollama / any OpenAI-compatible endpoint ·
-Next.js / TypeScript / Tailwind
+Next.js / TypeScript / Tailwind · Docker Compose
 
 ## Design constraints
 
@@ -177,6 +198,10 @@ Next.js / TypeScript / Tailwind
 - **Security is in scope for v1, not deferred.** API-key auth on all endpoints, upload
   validation with checksum dedup, rate limiting on LLM-calling routes, and retrieved
   chunk content treated as untrusted data in prompts — never as instructions.
+- **Every request is logged and correlated.** JSON-structured logs, one object per
+  line, each carrying a `request_id` — generated or honored from an incoming
+  `X-Request-ID` header — so one request's whole lifecycle, across whichever `core/`
+  modules it touches, greps out as a single set even under concurrent traffic.
 
 ## Documentation
 
@@ -189,13 +214,45 @@ Next.js / TypeScript / Tailwind
 
 ## Getting started
 
-Implementation lives on `develop` until the first release:
+Clone the repository and check out `develop`, where the implementation lives:
 
 ```bash
 git clone https://github.com/jeromemathew2004/PaperLab.git
 cd PaperLab
 git checkout develop
+```
 
+### Run the whole platform with Docker Compose
+
+The fastest way to see it working end to end — frontend, API, worker, Postgres and
+Redis, one command:
+
+```bash
+docker compose up --build
+```
+
+Open `http://localhost:3000`. No `.env` is required to start: every setting falls
+back to its built-in default (Ollama, `dense` retrieval, `bge-small`, `linear`
+pipeline, auth disabled), the same defaults a bare checkout uses outside Docker.
+Answering a question needs an Ollama daemon reachable on the *host* — the compose
+file deliberately runs no `ollama` container of its own (ADR-0005) — everything
+else needs nothing installed beyond Docker itself.
+
+There is no standalone `chromadb` service either: the vector store is embedded and
+on-disk, shared between the `api` and `worker` containers via a named volume, the
+same arrangement local dev already uses across two OS processes. Both deviations —
+and the one small `core/` change (`OLLAMA_BASE_URL`) that makes the host's Ollama
+reachable from inside a container — are recorded in
+[ADR-0005](docs/adr/0005-local-first-hosting.md).
+
+`API_PORT` / `WEB_PORT` (default `8000` / `3000`) can be overridden in `.env`;
+change both together and rebuild (`docker compose up --build`) rather than reusing
+an existing build with different ports — the frontend bakes the API URL in at
+build time.
+
+### Run it directly, for development
+
+```bash
 uv sync --extra dev
 uv run pytest -m "not integration"
 ```
@@ -218,7 +275,7 @@ excluded from the default run.
 ## Using it
 
 `rag` is the developer interface to every subsystem. Commands delegate to the same
-services the REST API will call, so there is one implementation of the platform's
+services the REST API calls, so there is one implementation of the platform's
 behaviour rather than one per surface.
 
 ```bash
@@ -260,32 +317,11 @@ Both directories are created on first run. Ingestion needs PostgreSQL and Ollama
 
 `rag benchmark` scores the platform against its datasets: `metadata` reports
 extraction accuracy per field over 10 real papers (offline — no database, model
-or network),
-`generate` builds retrieval ground truth over the indexed corpus, and `inspect`
-names the queries a human should validate. Planned commands — `papers`, `stats`,
-`evaluate`, `compare`, `review` — each land as one module plus one registry
-entry, without touching existing commands.
-
-## Roadmap
-
-Subsystem status is in the [table above](#subsystems); this is how the platform gets
-surfaced to a user.
-
-- [x] Architecture, design docs, and ADRs
-- [x] **Engine complete end to end** — a PDF ingests, a question returns a cited answer
-- [x] `rag` CLI — `ingest`, `ask` and `worker` ship; the rest follow them
-- [x] **REST API and async job queue** — upload, poll, query with SSE streaming
-- [x] **Agentic research layer** — supervisor, orchestrator, self-correcting retrieval
-- [x] **Literature synthesis** — multi-paper reviews as a background job
-- [x] **Provider-agnostic inference** — Ollama, Gemini, OpenRouter, Groq, or any
-      OpenAI-compatible endpoint, with a fallback chain across free tiers
-- [x] **Local-first tiered inference** — the small local model does the
-      high-volume grading, the cloud does the four calls it is worse at
-- [x] **Paper comparison** — caller-named papers compared side by side as a job
-- [ ] Benchmark corpus, evaluation harness, and experiment tracking
-- [ ] Web frontend
-- [ ] One-command Docker Compose deployment
-- [ ] *Post-MVP:* cloud deployment, semantic chunking, Anthropic provider
+or network); `generate` builds retrieval ground truth over the indexed corpus;
+`inspect` names the queries a human should validate; `evaluate` scores a
+pipeline configuration against the labelled benchmark (Recall@K, Precision@K,
+MRR, nDCG, Faithfulness, Answer Relevancy); `export-corpus` snapshots a
+benchmark for CI's regression gate.
 
 ## License
 

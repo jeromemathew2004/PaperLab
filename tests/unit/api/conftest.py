@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import pytest
 from fastapi import FastAPI
@@ -70,6 +70,7 @@ def make_paper(
     checksum: str = CHECKSUM,
     title: str | None = "Attention Is All You Need",
     status: models.PaperStatus = models.PaperStatus.READY,
+    storage_path: str | None = None,
 ) -> models.Paper:
     return models.Paper(
         id=uuid.uuid4(),
@@ -80,7 +81,7 @@ def make_paper(
         year=2017,
         authors=["Ada", "Grace"],
         keywords=["attention"],
-        storage_path=f"{checksum}.pdf",
+        storage_path=storage_path if storage_path is not None else f"{checksum}.pdf",
         page_count=11,
         status=status,
         created_at=datetime.now(UTC),
@@ -218,7 +219,7 @@ class FakeExperimentRepository(ExperimentRepository):
         return len(self.experiments)
 
     def record_evaluation(
-        self, experiment_id: uuid.UUID, *, metrics: dict[str, float]
+        self, experiment_id: uuid.UUID, *, metrics: dict[str, Any]
     ) -> models.Evaluation:
         evaluation = models.Evaluation(
             id=uuid.uuid4(),

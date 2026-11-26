@@ -5,11 +5,17 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.db import models
 
-__all__ = ["ChunkResponse", "PaperResponse", "PaperSummaryResponse", "UploadResponse"]
+__all__ = [
+    "ChunkResponse",
+    "PaperResponse",
+    "PaperSummaryResponse",
+    "ReindexRequest",
+    "UploadResponse",
+]
 
 
 class PaperSummaryResponse(BaseModel):
@@ -115,4 +121,19 @@ class UploadResponse(BaseModel):
         description="True when a paper with this checksum is already indexed. The upload "
         "is still accepted and the job still runs; ingestion resolves it to the existing "
         "paper rather than duplicating it.",
+    )
+
+
+class ReindexRequest(BaseModel):
+    """What kind of reindex to run. An empty body is valid and means a refresh."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    embedding_model: str | None = Field(
+        default=None,
+        description="A registered embedder name to migrate this paper's chunks to, without "
+        "re-parsing the PDF or touching its current collection. Unset instead re-parses the "
+        "paper's stored PDF and rebuilds its metadata, chunks and vectors under the "
+        "currently configured embedding model -- how a paper ingested before a parser fix "
+        "gets its metadata corrected.",
     )

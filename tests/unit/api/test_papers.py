@@ -199,6 +199,120 @@ class TestChunks:
         assert response.status_code == 404
 
 
+class TestFile:
+    def test_serves_the_stored_pdf(self, harness: Harness) -> None:
+        harness.settings.upload_dir.mkdir(parents=True, exist_ok=True)
+        stored = harness.settings.upload_dir / f"{CHECKSUM}.pdf"
+        stored.write_bytes(PDF_BYTES)
+        paper = make_paper(storage_path=str(stored))
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.get(f"/v1/papers/{paper.id}/file")
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content == PDF_BYTES
+
+    def test_names_the_download_after_the_title(self, harness: Harness) -> None:
+        harness.settings.upload_dir.mkdir(parents=True, exist_ok=True)
+        stored = harness.settings.upload_dir / f"{CHECKSUM}.pdf"
+        stored.write_bytes(PDF_BYTES)
+        paper = make_paper(storage_path=str(stored), title="Attention Is All You Need")
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.get(f"/v1/papers/{paper.id}/file")
+
+        disposition = response.headers["content-disposition"]
+        assert disposition.startswith("inline")
+        assert "Attention%20Is%20All%20You%20Need.pdf" in disposition
+
+    def test_an_unknown_id_is_a_404(self, harness: Harness) -> None:
+        response = harness.client.get(f"/v1/papers/{uuid.uuid4()}/file")
+
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+
+    def test_a_file_missing_from_disk_is_a_404_not_a_500(self, harness: Harness) -> None:
+        """The default fixture's storage_path points at nothing on disk --
+        exactly the state a paper whose upload directory was wiped would be
+        in."""
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.get(f"/v1/papers/{paper.id}/file")
+
+        assert response.status_code == 404
+
+
+class TestReindex:
+    def test_is_accepted_and_queued(self, harness: Harness) -> None:
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.post(f"/v1/papers/{paper.id}/reindex")
+
+        assert response.status_code == 202
+        assert response.json()["status"] == "queued"
+        assert response.json()["type"] == "reindex"
+
+    def test_an_empty_body_queues_a_refresh(self, harness: Harness) -> None:
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        harness.client.post(f"/v1/papers/{paper.id}/reindex")
+
+        job_type, function_path, args = harness.jobs.enqueued[0]
+        assert job_type is models.JobType.REINDEX
+        assert function_path == "core.tasks.reindex_paper"
+        assert args == (str(paper.id), None)
+
+    def test_an_embedding_model_queues_a_migration(self, harness: Harness) -> None:
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.post(
+            f"/v1/papers/{paper.id}/reindex", json={"embedding_model": "e5-base"}
+        )
+
+        assert response.status_code == 202
+        _, _, args = harness.jobs.enqueued[0]
+        assert args == (str(paper.id), "e5-base")
+
+    def test_the_job_detail_names_what_was_asked(self, harness: Harness) -> None:
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        body = harness.client.post(
+            f"/v1/papers/{paper.id}/reindex", json={"embedding_model": "e5-base"}
+        ).json()
+
+        assert body["detail"] == {
+            "kind": "reindex",
+            "paper_id": str(paper.id),
+            "embedding_model": "e5-base",
+        }
+
+    def test_an_unknown_id_is_a_404(self, harness: Harness) -> None:
+        response = harness.client.post(f"/v1/papers/{uuid.uuid4()}/reindex")
+
+        assert response.status_code == 404
+
+    def test_an_unknown_id_queues_nothing(self, harness: Harness) -> None:
+        harness.client.post(f"/v1/papers/{uuid.uuid4()}/reindex")
+
+        assert harness.jobs.enqueued == []
+
+    def test_an_unknown_field_is_refused(self, harness: Harness) -> None:
+        paper = make_paper()
+        harness.uow.papers.papers.append(paper)
+
+        response = harness.client.post(
+            f"/v1/papers/{paper.id}/reindex", json={"embedding_modle": "e5-base"}
+        )
+
+        assert response.status_code == 422
+
+
 class TestDelete:
     def test_removes_the_paper_and_its_vectors(self, harness: Harness) -> None:
         paper = make_paper()

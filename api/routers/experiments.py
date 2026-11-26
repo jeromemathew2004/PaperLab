@@ -35,7 +35,7 @@ router = APIRouter(prefix="/experiments", tags=["experiments"])
     summary="Run a retrieval experiment",
 )
 def run_experiment(request: ExperimentRunRequest, jobs: JobServiceDep) -> JobResponse:
-    """Score a retrieval strategy against a benchmark, in the background.
+    """Score a retrieval strategy, or a full pipeline, against a benchmark.
 
     Returns:
         The job to poll. Its ``result_ref`` is the new experiment's id once
@@ -50,6 +50,7 @@ def run_experiment(request: ExperimentRunRequest, jobs: JobServiceDep) -> JobRes
         config,
         request.dataset,
         request.k,
+        request.repeats,
         detail=experiment_detail(config, request.dataset),
     )
     return JobResponse.from_domain(job)

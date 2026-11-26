@@ -23,17 +23,29 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+from core.chunking.recursive import RecursiveChunker
 from core.db import models
-from core.db.session import build_engine, build_session_factory
-from core.evaluation.experiment import run_retrieval_experiment
+from core.db.session import build_engine as build_db_engine
+from core.db.session import build_session_factory
+from core.evaluation.experiment import (
+    MIN_REPEATS,
+    run_generation_experiment,
+    run_retrieval_experiment,
+)
 from core.evaluation.metrics import DEFAULT_K
 from core.jobs import JobResult, JobService, build_queue
+from core.parser.loader import PdfLoader
+from core.reindex import refresh_paper, switch_embedding_model
 from core.services import (
     AppSettings,
     build_comparison_crew,
+    build_engine,
+    build_heavy_provider,
     build_ingestion_service,
     build_retriever,
     build_review_crew,
+    build_vector_store,
+    judge_cache,
     unit_of_work,
 )
 
@@ -41,11 +53,14 @@ __all__ = [
     "COMPARE_TASK",
     "EXPERIMENT_TASK",
     "INGEST_TASK",
+    "REINDEX_TASK",
     "REVIEW_TASK",
     "build_job_service",
     "compare_detail",
     "experiment_detail",
     "ingest_paper",
+    "reindex_detail",
+    "reindex_paper",
     "review_detail",
     "run_experiment",
     "run_literature_review",
@@ -56,6 +71,9 @@ INGEST_TASK = "core.tasks.ingest_paper"
 """Dotted path the API enqueues. Named here rather than written as a literal at
 the call site so the path and the function cannot drift apart silently -- a
 typo would otherwise surface only when a worker failed to import it."""
+
+REINDEX_TASK = "core.tasks.reindex_paper"
+"""Dotted path for reindexing, for the same reason."""
 
 REVIEW_TASK = "core.tasks.run_literature_review"
 """Dotted path for the literature review, for the same reason."""
@@ -74,7 +92,7 @@ def build_job_service(settings: AppSettings | None = None) -> JobService:
     reports), so both talk to the same queue and the same rows.
     """
     _ = settings  # Reserved: job storage follows DATABASE_URL, not AppSettings.
-    return JobService(build_session_factory(build_engine()), build_queue())
+    return JobService(build_session_factory(build_db_engine()), build_queue())
 
 
 def ingest_paper(job_id: str, pdf_path: str, storage_path: str | None = None) -> str:
@@ -117,6 +135,63 @@ def ingest_detail(filename: str, checksum: str) -> dict[str, str]:
     change what it says about itself.
     """
     return {"kind": models.JobType.INGEST.value, "filename": filename, "checksum": checksum}
+
+
+def reindex_paper(job_id: str, paper_id: str, embedding_model: str | None = None) -> str:
+    """Refresh a paper's index, or migrate it to a different embedding model.
+
+    Args:
+        job_id: The job row to update, as a string -- RQ serializes arguments.
+        paper_id: The paper to reindex, as a string.
+        embedding_model: ``None`` re-parses the paper's stored PDF and
+            rebuilds its metadata, chunks and vectors under the currently
+            configured embedding model (:func:`core.reindex.refresh_paper`).
+            A registered embedder name instead embeds the paper's existing
+            chunks into that model's collection, leaving its current one
+            untouched (:func:`core.reindex.switch_embedding_model`).
+
+    Returns:
+        The paper id, as a string. RQ keeps this as the job's return value.
+
+    Raises:
+        Exception: Whatever the operation raised, after recording it. See the
+            module docstring for why it is not swallowed.
+    """
+    identifier = uuid.UUID(job_id)
+    jobs = build_job_service()
+    jobs.mark_running(identifier)
+    try:
+        settings = AppSettings()
+        settings.ensure_directories()
+        target = uuid.UUID(paper_id)
+        if embedding_model is None:
+            result = refresh_paper(
+                target,
+                loader=PdfLoader(),
+                chunker=RecursiveChunker(),
+                vector_store=build_vector_store(settings),
+                unit_of_work=unit_of_work(),
+            )
+        else:
+            switched = settings.model_copy(update={"embedding_model": embedding_model})
+            result = switch_embedding_model(
+                target,
+                vector_store=build_vector_store(switched),
+                unit_of_work=unit_of_work(),
+            )
+    except Exception as error:
+        jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
+        raise
+    jobs.mark_succeeded(identifier, result_ref=str(result.paper_id))
+    return str(result.paper_id)
+
+
+def reindex_detail(paper_id: str, embedding_model: str | None) -> dict[str, str]:
+    """The ``detail`` a reindex job carries, so a caller polling knows what it is."""
+    detail = {"kind": models.JobType.REINDEX.value, "paper_id": paper_id}
+    if embedding_model:
+        detail["embedding_model"] = embedding_model
+    return detail
 
 
 def run_literature_review(job_id: str, topic: str, max_papers: int | None = None) -> str:
@@ -217,22 +292,30 @@ def run_experiment(
     pipeline_config: dict[str, str | None],
     dataset_ref: str | None = None,
     k: int = DEFAULT_K,
+    repeats: int = MIN_REPEATS,
 ) -> str:
-    """Score a retrieval strategy against a benchmark, reporting on the job.
+    """Score a retrieval strategy or a full pipeline against a benchmark.
 
-    Retrieval only (v1 scope, :mod:`core.evaluation.experiment`) -- the config
-    a retriever is built from, applied as overrides on top of the process's
-    own :class:`~core.services.AppSettings` so unrelated settings (database,
-    Chroma directory) still come from the environment rather than the request.
+    Retrieval only unless ``pipeline_config`` names a ``"pipeline"``
+    (``linear``/``agentic``), in which case the full question-answering path
+    is run and scored instead -- see :mod:`core.evaluation.experiment` for
+    what each path measures. Either way ``pipeline_config`` is applied as
+    overrides on top of the process's own :class:`~core.services.AppSettings`
+    so unrelated settings (database, Chroma directory) still come from the
+    environment rather than the request.
 
     Args:
         job_id: The job row to update, as a string -- RQ serializes arguments.
         pipeline_config: Overrides for ``AppSettings``, e.g.
-            ``{"retriever": "hybrid", "reranker": None}``. Recorded verbatim
-            on the ``Experiment`` row regardless of what it does here.
+            ``{"retriever": "hybrid", "reranker": None}`` or
+            ``{"retriever": "hybrid", "reranker": None, "pipeline": "agentic"}``.
+            Recorded verbatim on the ``Experiment`` row regardless of what it
+            does here.
         dataset_ref: Path to a benchmark JSON file. ``None`` uses the default
             retrieval benchmark.
-        k: Depth every metric is computed at.
+        k: Depth every retrieval metric is computed at.
+        repeats: How many times to repeat the stochastic measurements when
+            ``pipeline`` is set. Unused otherwise.
 
     Returns:
         The experiment id, as a string. RQ keeps this as the job's return
@@ -251,14 +334,25 @@ def run_experiment(
     jobs.mark_running(identifier)
     try:
         settings = AppSettings().model_copy(update=pipeline_config)
-        retriever = build_retriever(settings)
-        experiment = run_retrieval_experiment(
-            retriever,
-            unit_of_work(),
-            pipeline_config=pipeline_config,
-            dataset_ref=dataset_ref,
-            k=k,
-        )
+        if pipeline_config.get("pipeline"):
+            experiment = run_generation_experiment(
+                build_engine(settings),
+                build_heavy_provider(settings),
+                unit_of_work(),
+                pipeline_config=pipeline_config,
+                cache=judge_cache(),
+                dataset_ref=dataset_ref,
+                k=k,
+                repeats=repeats,
+            )
+        else:
+            experiment = run_retrieval_experiment(
+                build_retriever(settings),
+                unit_of_work(),
+                pipeline_config=pipeline_config,
+                dataset_ref=dataset_ref,
+                k=k,
+            )
     except Exception as error:
         jobs.mark_failed(identifier, error=f"{type(error).__name__}: {error}")
         raise
@@ -276,6 +370,8 @@ def experiment_detail(
     }
     if pipeline_config.get("reranker"):
         detail["reranker"] = str(pipeline_config["reranker"])
+    if pipeline_config.get("pipeline"):
+        detail["pipeline"] = str(pipeline_config["pipeline"])
     if dataset_ref:
         detail["dataset"] = dataset_ref
     return detail

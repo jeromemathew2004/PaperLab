@@ -725,8 +725,10 @@ GET    /v1/papers/{id}/chunks?limit=&offset=
 
 DELETE /v1/papers/{id}
 
-POST   /v1/papers/{id}/reindex  -> 202 Accepted, returns job id (re-embeds under a new embedding-model/version)
+POST   /v1/papers/{id}/reindex  -> 202 Accepted, returns job id
 ```
+
+`reindex`'s body is `{"embedding_model": <name>}` or empty. A named model re-embeds the paper's existing chunks under that model/version, leaving its current collection untouched. An empty body instead re-parses the paper's stored PDF and rebuilds its metadata, chunks and vectors under the currently configured model — how a paper ingested before a parser fix gets corrected without a delete-and-re-upload. See `core/reindex.py` for why these are two functions behind one endpoint rather than one with a flag.
 
 ---
 
